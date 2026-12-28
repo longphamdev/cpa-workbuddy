@@ -6,54 +6,55 @@
 [![Release](https://img.shields.io/github/v/release/ygq-future/cpa-workbuddy)](https://github.com/ygq-future/cpa-workbuddy/releases)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 
-**CLIProxyAPI 的 WorkBuddy 国内 / 国际双站点插件**
+**WorkBuddy plugin for CLIProxyAPI covering both China and International sites**
 
 </div>
 
-通过 CPA 管理页面登录 WorkBuddy，将账号可用模型接入 OpenAI、Responses、Claude 与 Gemini 客户端。插件 ID、动态库基础名和 CPA 配置键均为 `cpa-workbuddy`。
+Sign in to WorkBuddy through the CPA management page to use your account’s models with OpenAI, Responses, Claude and Gemini clients. The plugin ID, shared library base name and CPA configuration key are all `cpa-workbuddy`.
 
-## 导航
+## Navigation
 
-- [功能概览](#功能概览)
-- [安装与配置](#安装与配置)
-- [登录与使用](#登录与使用)
-- [Docker 部署](#docker-部署)
-- [常见问题](#常见问题)
-- [本地构建](#本地构建)
-- [许可证](#许可证)
+- [Feature overview](#feature-overview)
+- [Installation and configuration](#installation-and-configuration)
+- [Login and usage](#login-and-usage)
+- [Docker deployment](#docker-deployment)
+- [FAQ](#faq)
+- [Local build](#local-build)
+- [License](#license)
 
-## 功能概览
+## Feature overview
 
-- **国内与国际登录**：管理页面提供“WorkBuddy国内”和“WorkBuddy国际”两个浏览器登录入口。
-- **多账号与企业身份**：国内、国际、个人及企业身份独立保存；同一身份重新登录更新原记录，保留宿主管理设置。
-- **动态模型发现与可配置前缀**：按账号获取可用模型，默认国内使用 `wb/` 前缀、国际使用 `wb-ai/` 前缀；支持在配置或控制面板分别关闭，并在关闭后向后兼容带前缀的请求。
-- **四种客户端协议**：支持 OpenAI Chat Completions、OpenAI Responses、Claude Messages 和 Gemini，提供流式与非流式响应。
-- **工具、图片与推理**：支持工具调用闭环、图片输入和 reasoning / effort；具体能力取决于所选模型和账号权限。
-- **凭证自动刷新与配额查看**：接入 CPA 的保存、刷新、请求恢复与 `QuotaProvider` 配额接口，支持个人套餐、活动奖励包与企业额度查询。
-- **按账号额度保护**：可配置最低剩余积分阈值；低于阈值的账号自动跳过需消耗积分的模型请求，由其他额度充足账号接手，免费模型不受影响。
-- **每日签到与自动调度**：支持国内账号每日签到（+100 积分）与国际账号每日签到（Free 25 / Pro 50 / Pro+ 100 / Ultra 200 积分，即时到账）。自动执行在每日基准时间 ±3 小时内按账号随机错峰。
-- **独立控制面板**：内嵌 `/v0/resource/plugins/cpa-workbuddy/panel` 控制面板，提供凭证状态、剩余积分明细、手动/批量签到与模型前缀开关配置。
-- **账号导入导出**：控制面板勾选账号导出为 JSON，导入先展示脱敏预览再写入；同站点、同 UID 与企业作用域的记录按后出现者覆盖。
-- **用量统计**：记录每次流式与非流式对话的 token 消耗，按本地模型倍率估算积分，并在面板汇总最近请求。
+- **China and International login**: The management page offers two browser login options, “WorkBuddy China” and “WorkBuddy International”.
+- **Multiple accounts and enterprise identities**: China, International, personal and enterprise identities are stored separately. Logging in again with the same identity updates the original record and preserves host management settings.
+- **Dynamic model discovery and configurable prefixes**: Fetch available models per account. China defaults to `wb/` and International to `wb-ai/`. Disable either prefix in configuration or the Control Panel. When a site’s prefix is off, CPA registers only the raw model IDs; use those raw IDs in requests.
+- **Four client protocols**: OpenAI Chat Completions, OpenAI Responses, Claude Messages and Gemini support streaming and non-streaming responses.
+- **Tools, images and reasoning**: Complete tool-call cycles, image input and reasoning / effort are supported, subject to the selected model and account permissions.
+  Declared built-in tools that the selected route cannot carry are left out and the rest of the request continues; forcing such a tool through `tool_choice` (or Gemini's equivalent) returns HTTP 400. Built-in tools the selected route supports, such as Responses `web_search` on Claude models, pass through, and completed Responses `web_search_call` history records are omitted on Chat models while the following assistant reply is kept.
+- **Automatic credential refresh and quota lookup**: Integrates with CPA storage, refresh, request recovery and the `QuotaProvider` quota API. Query personal plans, promotional reward packs and enterprise quota.
+- **Quota protection**: Set a minimum remaining credit balance. Accounts below the threshold automatically skip requests for models that consume credits. Other accounts with sufficient quota take over. Free models are unaffected.
+- **Daily check-in and Auto schedule**: Daily check-in earns China accounts +100 credits and International accounts Free 25 / Pro 50 / Pro+ 100 / Ultra 200 credits, credited immediately for International. Automatic runs are randomly staggered by account within ±3 hours of the daily reference time.
+- **Dedicated Control Panel**: The embedded Control Panel at `/v0/resource/plugins/cpa-workbuddy/panel` shows credential status and remaining credit details and offers manual/batch check-in and model prefix switches.
+- **Account import and export**: Select accounts in the Control Panel to export as JSON. Import shows a masked preview before writing. Later records overwrite earlier ones for the same site, UID and enterprise scope.
+- **Usage statistics**: Track token consumption for each streaming and non-streaming conversation, estimate credits using the model multiplier at the time of each request and summarize recent requests in the panel.
 
-## 安装与配置
+## Installation and configuration
 
-使用支持原生插件及 JSON schema 10 的官方 [CLIProxyAPI](https://github.com/router-for-me/CLIProxyAPI)；推荐 CPA `v8.1.19` 或更新版本，管理端的 OAuth 排除模型选择器可完整展示已发现模型。管理页面使用官方 CPAMC。
+Use the official [CLIProxyAPI](https://github.com/router-for-me/CLIProxyAPI) with native plugin and JSON schema 10 support. CPA `v8.1.19` or later is recommended so the management page’s OAuth model exclusion selector can show all discovered models. Use the official CPAMC management page.
 
-### 通过插件商店安装
+### Install from the plugin store
 
-1. 重启 CPA 后在管理页面打开插件商店，搜索 **CPA WorkBuddy**。
-2. 选择安装。商店按当前 CPA 的平台和架构选择发布包，核对发布摘要后将动态库写入 `plugins/<goos>/<goarch>/cpa-workbuddy-v<版本>.<扩展名>`，并把 `cpa-workbuddy` 写入配置启用。按页面提示重启 CPA 后生效。
-3. 更新版本时在商店中重新安装即可。
+1. Restart CPA, open the plugin store on the management page and search for **CPA WorkBuddy**.
+2. Select Install. The store selects the release package for the running CPA platform and architecture, verifies the release digest, writes the shared library to `plugins/<goos>/<goarch>/cpa-workbuddy-v<version>.<extension>` and adds `cpa-workbuddy` to the configuration to enable it. Restart CPA as prompted for the change to take effect.
+3. To update, reinstall from the store.
 
-商店通过 `api.github.com` 读取 Release 元数据，再从 GitHub Release 下载 ZIP 和 `checksums.txt`。CPA 的网络需允许这些请求及资产下载的重定向地址；网络受限时配置 CPA 代理，或改用手动安装。
+The store reads Release metadata via `api.github.com`, then downloads the ZIP and `checksums.txt` from GitHub Release. CPA’s network must allow these requests and redirects for asset downloads. On restricted networks, configure the CPA proxy or install manually.
 
-### 手动安装
+### Manual installation
 
-1. 从 [Releases](https://github.com/ygq-future/cpa-workbuddy/releases) 下载与 **CPA 运行平台和架构**一致的 `cpa-workbuddy_<版本>_<平台>_<架构>.zip` 及 `checksums.txt`。
-2. 对照 `checksums.txt` 中对应文件的 SHA256 核对 ZIP，解压后将动态库放入 CPA 的插件目录，保留文件名。
+1. From [Releases](https://github.com/ygq-future/cpa-workbuddy/releases), download `cpa-workbuddy_<version>_<platform>_<architecture>.zip` matching **the platform and architecture running CPA**, along with `checksums.txt`.
+2. Verify the ZIP against the corresponding SHA256 in `checksums.txt`. Extract it and place the shared library in CPA’s plugin directory without renaming it.
 
-| CPA 运行环境 | 发布包后缀 | 动态库安装路径示例 |
+| CPA environment | Release package suffix | Example shared library installation path |
 | --- | --- | --- |
 | Windows x64 | `windows_amd64.zip` | `plugins/windows/amd64/cpa-workbuddy.dll` |
 | Windows ARM64 | `windows_arm64.zip` | `plugins/windows/arm64/cpa-workbuddy.dll` |
@@ -62,9 +63,9 @@
 | macOS Intel | `darwin_amd64.zip` | `plugins/darwin/amd64/cpa-workbuddy.dylib` |
 | macOS Apple Silicon | `darwin_arm64.zip` | `plugins/darwin/arm64/cpa-workbuddy.dylib` |
 
-### 启用插件
+### Enable the plugin
 
-在 CPA 的配置文件中启用插件：
+Enable the plugin in CPA’s configuration file:
 
 ```yaml
 plugins:
@@ -75,6 +76,8 @@ plugins:
       enabled: true
       cn_model_prefix: true
       intl_model_prefix: true
+      smart_model_aggregation: true
+      exclude_auto_models: true
       block_paid_after_free: false
       auto_checkin_enabled: true
       auto_checkin_time: "09:00"
@@ -82,55 +85,59 @@ plugins:
       quota_guard_ttl_seconds: 300
 ```
 
-- `cn_model_prefix` / `intl_model_prefix`：分别控制国内 `wb/` 与国际 `wb-ai/` 模型返回前缀（默认均为 `true`）。关闭某站点前缀后，模型列表直接返回原始模型 ID，且请求路由仍向后兼容带该站点前缀的模型名。若两侧同时关闭，同名模型会在国内与国际账号间共同调度。
-- `block_paid_after_free`：免费模型降级阻断（默认 `false`）。开启后按账号记录模型曾为免费的状态；当同一模型后续失去免费标识时，插件返回模型级 `429`（错误码 `paid_model_blocked`）阻断请求，并对共享同一对外模型名的其他启用凭证联动拦截（含双端前缀均关闭时的跨站点同名模型，防止 CPA 429 故障转移到付费凭证），避免回退到付费倍率模型。面板总览横幅与「账号模型列表」会显示已阻断模型标识，可点击「允许付费」清除本次转变的标识，使其按普通付费模型继续调度；模型再次恢复免费后若后续再次降级会重新阻断。关闭后不记录也不阻断；与智能模型聚合/免费优先策略兼容，当前仍为免费或存在免费变体时正常路由。
-- `min_credit_threshold` / `quota_guard_ttl_seconds`：额度保护阈值与额度缓存有效期。阈值默认为 `0`（关闭）；设为正数后，每个账号按自身剩余积分判断，低于阈值时该账号跳过需消耗积分的模型请求（返回模型级 `429` 与 `credit_below_threshold` 错误，提示额度低于阈值），由 CPA 调度到其他额度充足的账号，免费模型、同账号免费变体以及未设额度上限的企业账号不受影响。额度缓存有效期范围 `10`–`86400` 秒（默认 `300`）；缓存期内复用快照余额且不按单次请求实时扣减，过期后在下一次付费模型请求前重新查询该账号额度（高频付费消耗场景建议适当留足阈值余量或缩短缓存有效期），查询失败默认放行并记录告警。
-- `auto_checkin_enabled` / `auto_checkin_time`：是否开启每日自动签到，以及每日基准时间（CPA 主机本地时间，24 小时制 `HH:MM`）。例如 `09:00` 对应 `06:00–12:00`；启用账号每天打乱顺序，在各自时段内独立抽取执行时间，串行执行，无需额外配置。窗口内每 5 分钟检查启用账号；新加入的账号使用剩余时段，不重抽已有账号的时间。过期不补跑。自动提交前复核账号是否仍启用；若已发送但结果不明确，同一轮或同一个 WorkBuddy 日（UTC+8）内不自动换凭证重试。重启后可能重新查询状态，但服务端已确认完成的签到不会再次提交；手动签到照常执行。
-- **控制面板入口**：重启 CPA 后可通过管理页面插件菜单 **WorkBuddy** 或直接访问 `http://<CPA地址>/v0/resource/plugins/cpa-workbuddy/panel`。面板自动同步 CPA 主题并读取当前登录态的 Management Key（独立访问未登录时可在弹窗手动输入），支持查看凭证与剩余积分、执行手动/批量签到以及在线修改配置（含额度保护阈值与缓存有效期）。
-- **本地持久化**：面板保存的配置写入 `data/cpa-workbuddy/config.json`，重启后优先于 CPA 下发的 YAML；用量统计写入 `data/cpa-workbuddy/usage.json`，保留最近 7 天及最多 500 条请求记录。路径相对 CPA 工作目录，可用 `CPA_WORKBUDDY_CONFIG_PATH` 与 `CPA_WORKBUDDY_USAGE_PATH` 覆盖；删除对应文件即可恢复宿主配置或清空用量。
+- `cn_model_prefix` / `intl_model_prefix`: Control the returned China `wb/` and International `wb-ai/` model prefixes respectively (both default to `true`). When a site’s prefix is off, the model list and CPA registry contain only the raw model IDs; use those raw IDs in requests, since prefixed IDs are not registered by CPA and do not reach the plugin. With both off, models with the same name share scheduling across China and International accounts.
+- `smart_model_aggregation`: Combine regional and free variants of a model under one clean model ID and prefer a free variant when routing (default `true`). When off, each variant keeps its own ID.
+- `exclude_auto_models`: Hide WorkBuddy’s built-in routing models `auto`, `default-model` and `max-model` from the model list (default `true`).
+- `block_paid_after_free`: Block charges for previously free models (default `false`). When enabled, the plugin tracks previously free models per account. If the same model later loses its free flag, the plugin blocks requests with model-level `429` (error code `paid_model_blocked`). It also blocks other enabled credentials sharing the same public model name, including identical names across sites when both prefixes are off. This prevents CPA from failing over on a 429 to a paid credential and falling back to a model with a paid multiplier. The panel overview banner and “Account models” mark blocked models. Click “Allow charges” to clear the flag for this transition and resume normal paid scheduling. If the model becomes free again and later loses that status, blocking resumes. When disabled, the plugin neither tracks nor blocks these transitions. This works with smart model aggregation and free-first routing. Requests route normally if the model is still free or a free variant exists.
+- `min_credit_threshold` / `quota_guard_ttl_seconds`: Quota protection threshold and quota cache lifetime. The threshold defaults to `0` (off). With a positive threshold, each account checks its own remaining credits. Below the threshold, that account skips requests for models that consume credits (model-level `429` with `credit_below_threshold` indicating quota below the threshold). CPA routes to other accounts with sufficient quota. Free models, free variants on the same account and enterprise accounts without a quota cap are unaffected. The quota cache lifetime is `10`–`86400` seconds (default `300`). The cached balance is a snapshot, not decremented in real time per request. After expiry, the plugin queries that account’s quota again before the next paid model request. For frequent paid usage, allow extra headroom in the threshold or shorten the cache lifetime. If any part of the lookup fails, the balance is unknown, so the plugin allows the request and logs a warning.
+- `auto_checkin_enabled` / `auto_checkin_time`: Enable daily automatic check-in and set the daily reference time (CPA host local time, 24-hour `HH:MM`). For example, `09:00` gives `06:00–12:00`. Each WorkBuddy day (UTC+8) gets exactly one window. A window that would come within 5 minutes of 00:00 UTC+8 is cut off there, so it can be shorter than six hours. Each day the scheduler shuffles enabled accounts, independently picks a random time within each account’s slot and runs them serially. No extra configuration is needed. It checks enabled accounts every 5 minutes during the window. New accounts use the remaining time without redrawing existing times. Missed windows are not made up. If an attempt fails before a check-in is sent, the scheduler retries it up to three times in the same window. The scheduler rechecks that the account is enabled before automatic submission. If a submission was sent but its outcome is unclear, it does not automatically retry with another credential in the same round or on the same WorkBuddy day (UTC+8). It records each check-in before sending it, so this also holds after a restart and after a manual check-in with an unclear outcome. If that record cannot be saved, automatic check-in does not send. You can still check in manually at any time.
+- **Open the Control Panel**: Restart CPA, then select **WorkBuddy** in the management page’s plugin menu or visit `http://<CPA-address>/v0/resource/plugins/cpa-workbuddy/panel` directly. The panel automatically follows CPA’s theme and reads the Management Key from the current session. If you open it separately without signing in, enter the key manually in the dialog. View credentials and remaining credits, run manual/batch check-ins and edit configuration online, including the quota protection threshold and cache lifetime.
+- **Local persistence**: Settings saved in the panel go to `data/cpa-workbuddy/config.json` and take precedence over CPA-provided YAML after restart. Usage statistics go to `data/cpa-workbuddy/usage.json`, retaining up to 500 request records from the last 7 days. A damaged usage file is kept as `usage.json.damaged-<time>` and a new one is started. The last automatic run and the day of each account’s last check-in go to `data/cpa-workbuddy/scheduler.json`. Paths are relative to CPA’s working directory. Override them with `CPA_WORKBUDDY_CONFIG_PATH`, `CPA_WORKBUDDY_USAGE_PATH` and `CPA_WORKBUDDY_SCHEDULER_PATH`. Delete the settings or usage file to restore host configuration or clear usage.
 
-重启 CPA，在管理页面的插件列表确认 `cpa-workbuddy` 已加载并启用。
-插件复用 CPA 的网络代理、凭证目录及管理鉴权。管理密钥与客户端 API key 分别由 CPA 配置。
+Restart CPA and confirm that `cpa-workbuddy` is loaded and enabled in the management page’s plugin list.
+The plugin reuses CPA’s network proxy, credential directory and management authentication. Configure the management key and client API key separately in CPA.
 
-## 登录与使用
+## Login and usage
 
-1. 打开 CPA 管理页面，进入 OAuth 登录。
-2. 选择 **WorkBuddy国内** 或 **WorkBuddy国际**，打开生成的登录链接。
-3. 在浏览器完成登录、扫码及所需的身份授权，等待 CPA 提示成功。
-4. 在认证文件列表确认账号，打开模型列表查看可用模型。
-5. 将客户端的 API 地址和 API key 指向 CPA，选择带对应站点前缀的模型。
+1. Open the CPA management page and go to OAuth login.
+2. Choose **WorkBuddy China** or **WorkBuddy International** and open the generated login link.
+3. Complete login, QR code scanning and required identity authorization in the browser. Wait for CPA to report success.
+4. Confirm the account in the auth file list and open its model list to see available models.
+5. Point your client’s API address and API key at CPA and select a model with the corresponding site prefix.
 
-例如，通过 OpenAI Chat Completions 调用国际站模型：
+**Reasoning in OpenAI Chat Completions:** In a client such as Pi, set `thinking.type` to `"enabled"` to keep your explicit reasoning effort. If you omit the effort, the plugin adds the model’s default unless the token limit (`max_tokens` or `max_completion_tokens`) is 1024 or less. Set it to `"disabled"` to turn reasoning off. This returns HTTP 400 if the model does not support effort `none` or you also specify an effort other than `none`. The plugin accepts `budget_tokens` and `clear_thinking` but does not forward them. Claude Messages keeps its own `thinking` semantics.
+
+For example, call an International model via OpenAI Chat Completions:
 
 ```sh
 curl http://127.0.0.1:8317/v1/chat/completions \
   -H "Authorization: Bearer $CPA_API_KEY" \
   -H "Content-Type: application/json" \
-  -d '{"model":"wb-ai/hy4flash-free","messages":[{"role":"user","content":"你好"}],"stream":false}'
+  -d '{"model":"wb-ai/hy4flash","messages":[{"role":"user","content":"Hello"}],"stream":false}'
 ```
 
-请从账号实际模型列表选择模型。国内模型形如 `wb/<模型 ID>`，国际模型形如 `wb-ai/<模型 ID>`。登录会话有效期为五分钟，超时后重新发起即可。
+Choose a model from your account’s actual model list. China models look like `wb/<model ID>` and International models like `wb-ai/<model ID>`. Login sessions last five minutes. Start again if the session expires.
 
-## 账号导入与导出
+## Account import and export
 
-重启 CPA 后，在管理页面打开 **WorkBuddy** 控制面板，在账号列表中勾选账号即可导出；导入时选择 JSON 文件，先查看脱敏预览，再确认要导入的记录。导入和导出都使用 UTF-8 JSON，不会修改 WorkBuddy 桌面端的认证文件。
+Restart CPA and open the **WorkBuddy** Control Panel on the management page. Select accounts in the account list to export. To import, choose a JSON file, review the masked preview and confirm which records to import. Both operations use UTF-8 JSON and leave WorkBuddy desktop auth files untouched.
 
-文件可以是账号数组，也可以是参考实现使用的包装形式：`{"accounts":[...]}`、`{"data":[...]}` 或 `{"records":[...]}`。每条记录的核心字段如下：
+The file can contain an array of accounts or a wrapper used by the reference implementation: `{"accounts":[...]}`, `{"data":[...]}` or `{"records":[...]}`. Each record has these core fields:
 
-| 字段 | 必需 | 说明 |
+| Field | Required | Description |
 | --- | --- | --- |
-| `access_token` | 是 | 访问令牌；导入时为空记录会跳过 |
-| `refresh_token` | 否 | 刷新令牌 |
-| `uid` | 是（当前插件） | WorkBuddy 账号 UID |
-| `nickname` / `email` | 否 | 脱敏预览用的显示信息 |
-| `domain` | 是（当前插件） | `copilot.tencent.com`、`workbuddy.cn`/`codebuddy.cn`（国内）或 `workbuddy.ai`/`codebuddy.ai`（国际）；缺省时回退到 `auth_raw.auth.domain` |
-| `expiresAt` | 否 | epoch 毫秒；导出会保留毫秒精度 |
-| `refreshExpiresAt` | 否 | epoch 毫秒 |
-| `auth_raw` | 否 | 兼容参考实现的原始身份块，导入时只用于恢复企业身份等辅助字段 |
+| `access_token` | Yes | Access token. Import skips records with an empty token |
+| `refresh_token` | No | Refresh token |
+| `uid` | Yes (current plugin) | WorkBuddy account UID |
+| `nickname` / `email` | No | Display information for the masked preview |
+| `domain` | Yes (current plugin) | `copilot.tencent.com`, `workbuddy.cn`/`codebuddy.cn` (China) or `workbuddy.ai`/`codebuddy.ai` (International). Falls back to `auth_raw.auth.domain` if absent |
+| `expiresAt` | No | Epoch milliseconds. Export preserves millisecond precision |
+| `refreshExpiresAt` | No | Epoch milliseconds |
+| `auth_raw` | No | Raw identity block compatible with the reference implementation. Import uses it only to restore auxiliary fields such as enterprise identity |
 
-同一站点、同一 UID 和企业作用域的记录视为同一账号，批量文件中后出现的记录覆盖前一条；已存在账号也会覆盖其令牌但保留 CPA 的宿主管理元数据。空令牌、越界索引、错误 JSON、未知域名和属于另一站点的记录会计入“跳过”，不会写入凭据库。导入失败时错误提示只包含文件位置或字段原因，不显示令牌。
+Records with the same site, UID and enterprise scope represent the same account. Later records in a batch overwrite earlier ones. Existing accounts also have their tokens replaced but retain CPA host management metadata. Records with an empty token, an invalid field or an unknown domain, and out-of-range indices, count as “skipped” and are not written to the credential store. A file that is not valid JSON fails as a whole with HTTP 400 and imports nothing. A file can contain accounts from both sites; each is imported to its own site. Import errors identify only a file location or field-related cause, never tokens.
 
-示例：
+Example:
 
 ```json
 [
@@ -138,47 +145,47 @@ curl http://127.0.0.1:8317/v1/chat/completions \
     "access_token": "<access-token>",
     "refresh_token": "<refresh-token>",
     "uid": "100000000001",
-    "nickname": "账号A",
+    "nickname": "Account A",
     "domain": "copilot.tencent.com",
     "expiresAt": 1760000000000
   }
 ]
 ```
 
-导出响应只对明确勾选的账号生成，含令牌的响应使用 `Cache-Control: no-store`；请像密码备份一样保护导出文件，传输后及时删除，不要把它提交到 Git、日志或问题报告。导入不会主动刷新令牌，令牌失效仍需重新登录或等待现有刷新流程处理。
+Export responses cover only explicitly selected accounts. Responses containing tokens use `Cache-Control: no-store`. Protect exported files like password backups, delete them promptly after transfer and never include them in Git, logs or issue reports. Import does not proactively refresh tokens. If tokens are invalid, sign in again or wait for the existing refresh process.
 
-## Docker 部署
+## Docker deployment
 
-将插件目录挂载到容器，并确保配置中的 `plugins.dir` 指向容器内目录。例如，在现有 Compose 服务的 `volumes` 中加入：
+Mount the plugin directory into the container and make sure `plugins.dir` points to the directory inside the container. For example, add this to `volumes` in your existing Compose service:
 
 ```yaml
 volumes:
   - ./plugins:/CLIProxyAPI/plugins:ro
 ```
 
-Linux amd64 容器对应的宿主文件为 `./plugins/linux/amd64/cpa-workbuddy.so`。在 CPA 配置中填写 `dir: "/CLIProxyAPI/plugins"`，并启用上述两个开关；保留 CPA 的配置和凭证目录持久卷。
+For a Linux amd64 container, the host file is `./plugins/linux/amd64/cpa-workbuddy.so`. Set `dir: "/CLIProxyAPI/plugins"` in CPA’s configuration and enable both switches described above. Keep persistent volumes for CPA’s configuration and credential directories.
 
-插件配置与用量文件默认写在容器内 CPA 工作目录的 `data/cpa-workbuddy/` 下；需要跨容器重建保留时，将该目录挂载到持久卷，或用 `CPA_WORKBUDDY_CONFIG_PATH` / `CPA_WORKBUDDY_USAGE_PATH` 指向已挂载路径。
+By default, plugin configuration and usage files go under `data/cpa-workbuddy/` in CPA’s working directory inside the container. To retain them across container recreation, mount that directory on a persistent volume or point `CPA_WORKBUDDY_CONFIG_PATH`, `CPA_WORKBUDDY_USAGE_PATH` and `CPA_WORKBUDDY_SCHEDULER_PATH` at mounted paths.
 
-容器内运行 CPA，浏览器登录在你自己的电脑上完成。选择与容器架构匹配的 Linux 包；Linux 发布包使用 glibc，Alpine / musl 环境需使用匹配环境构建的产物。
+CPA runs inside the container. Complete browser login on your own computer. Choose the Linux package matching the container architecture. Linux release packages use glibc. Alpine / musl environments require artifacts built for the matching environment.
 
-## 常见问题
+## FAQ
 
-**插件未加载？** 检查动态库的平台、架构、文件名和目录，确认 `plugins.enabled` 与 `plugins.configs.cpa-workbuddy.enabled` 均为 `true`，再查看 CPA 启动日志。Windows 如提示缺少 DLL，检查构建工具链所需的运行库。
+**Plugin not loaded?** Check the shared library’s platform, architecture, filename and directory. Confirm that `plugins.enabled` and `plugins.configs.cpa-workbuddy.enabled` are both `true`, then check CPA startup logs. If Windows reports a missing DLL, check the runtime libraries required by the build toolchain.
 
-**插件商店里看不到 `cpa-workbuddy`？** 确认 CPA 已更新到最新版本并重启，且能访问 GitHub API。若能看到插件但安装下载失败，检查代理是否允许 GitHub Release 资产及其重定向地址，或改用手动安装。
+**Can’t find `cpa-workbuddy` in the plugin store?** Make sure CPA is up to date, has restarted and can reach the GitHub API. If the plugin appears but the installation download fails, check that your proxy allows GitHub Release assets and their redirects, or install manually.
 
-**看不到登录入口？** 确认插件已启用，更新官方 CPA 和管理页面后刷新。
+**No login option?** Confirm that the plugin is enabled, update the official CPA and management page, then refresh.
 
-**模型未出现或请求被拒绝？** 查看该账号的模型列表、禁用状态及模型排除规则；当开启前缀时使用包含 `wb/` 或 `wb-ai/` 的完整 ID，关闭对应站点前缀后可直接使用原始模型 ID 或继续使用带前缀 ID。模型和图片、工具、推理能力由上游账号权限决定。
+**Model missing or request rejected?** Check the account’s model list, disabled status and model exclusion rules. With prefixes enabled, use the full ID including `wb/` or `wb-ai/`. With the site prefix disabled, use the raw model ID; CPA registers only raw IDs, so prefixed IDs do not reach the plugin. Upstream account permissions determine model availability and image, tool and reasoning capabilities.
 
-**管理页面中已排除的模型显示“不在列表中”？** CPA `v8.1.19` 起，v8 管理端模型目录会保留各凭证发现、排除前的完整模型，OAuth 排除模型选择器可正常显示和取消已配置的规则；更早的 CPA 只返回排除后的运行态模型，规则因此被标记为不在列表。升级 CPA 并刷新页面即可恢复。排除规则按插件暴露的完整模型 ID 匹配，开启前缀时为 `wb/...` / `wb-ai/...`，支持 `*` 通配符；运行态与 `/v1/models` 仍只包含排除后的模型。
+**Excluded models marked “Not in list” on the management page?** Since CPA `v8.1.19`, the v8 management catalog retains all models discovered per credential before exclusions. The OAuth model exclusion selector can display and remove configured rules. Earlier CPA versions return only runtime models after exclusions, so the rules appear as missing from the list. Upgrade CPA and refresh the page to restore them. Exclusion rules match the full model ID exposed by the plugin (`wb/...` / `wb-ai/...` with prefixes enabled) and support the `*` wildcard. Runtime and `/v1/models` still include only models remaining after exclusions.
 
-**需要重新登录？** 在同一站点重新发起登录，同一身份会更新已有凭证。网络故障先检查 CPA 代理配置；不要在问题报告中附上 token、登录链接或完整凭证文件。
+**Need to sign in again?** Restart login on the same site. Using the same identity updates the existing credential. For network failures, check CPA proxy settings first. Do not attach tokens, login links or complete credential files to issue reports.
 
-## 本地构建
+## Local build
 
-准备 Go **1.27.1**、Git 和 C 编译器，在仓库根目录执行：
+Prepare Go **1.27.1**, Git and a C compiler. Run from the repository root:
 
 ```sh
 go run ./cmd/project bootstrap
@@ -186,9 +193,9 @@ go run ./cmd/project quality
 go run ./cmd/project build
 ```
 
-动态库位于 `out/bin/`；`go run ./cmd/project package` 生成当前平台 ZIP 和 SHA256。开发约定与发布流程见 [开发指南](docs/development.md)，版本变更见 [Release notes](.github/release-notes/v0.2.3.md)。
+The shared library is in `out/bin/`. `go run ./cmd/project package` generates the current platform’s ZIP and SHA256. See the [development guide](docs/development.md) for development conventions and release procedures and [Release notes](.github/release-notes/v0.2.3.md) for version changes.
 
-## 许可证
+## License
 
-本项目采用 [MIT License](LICENSE)。二进制包中的 `licenses/` 目录包含实际链接依赖的许可声明。
+This project uses the [MIT License](LICENSE). The `licenses/` directory in binary packages contains license notices for dependencies actually linked.
 

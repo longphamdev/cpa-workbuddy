@@ -1,40 +1,40 @@
-# WorkBuddy 首版验收
+# WorkBuddy initial release acceptance
 
 Status: completed
 
-用户已确认国内与国际账号的真实浏览器登录、请求均正常，并接受首版交付。以下为本次发布验收结论；平台产物由发布 workflow 的五个原生 runner 检查、构建和打包。
+The user confirmed that real browser logins and requests worked for both China and International accounts and accepted the initial delivery. The release acceptance findings follow. Five native runners in the release workflow check, build and package the platform artifacts.
 
-## 功能切片
+## Feature slices
 
-- [x] 01 原生插件加载与只读状态接口。
-- [x] 02 国内、国际浏览器登录与凭证恢复。
-- [x] 03 多账号、个人与企业身份管理。
-- [x] 04 账号模型发现与站点隔离。
-- [x] 05 双站点 Chat 文本、流式、非流式及多轮。
-- [x] 06 凭证刷新轮换与请求恢复。
-- [x] 07 认证失效与同身份重新登录恢复。
-- [x] 08 Chat 工具调用闭环。
-- [x] 09 图片输入、reasoning 与 effort。
-- [x] 10 国内 Claude Messages 原生路由。
-- [x] 11 OpenAI Chat、Responses、Claude、Gemini 客户端协议互通。
-- [x] 12 有界兼容纠正、错误映射及资源生命周期。
-- [x] 13 官方管理页面、容器持久化及双站点实际使用验收。
-- [x] 14 五平台构建流程、交付包、校验和及许可声明。
+- [x] 01 Native plugin loading and read-only status API.
+- [x] 02 China and International browser login and credential recovery.
+- [x] 03 Multiple accounts and personal and enterprise identity management.
+- [x] 04 Per-account model discovery and site isolation.
+- [x] 05 Chat text, streaming, non-streaming and multi-turn conversations on both sites.
+- [x] 06 Credential refresh rotation and request recovery.
+- [x] 07 Recovery from authentication expiry by logging in again with the same identity.
+- [x] 08 Complete Chat tool-call cycle.
+- [x] 09 Image input, reasoning and effort.
+- [x] 10 Native Claude Messages routing for China.
+- [x] 11 Interoperability across OpenAI Chat, Responses, Claude and Gemini client protocols.
+- [x] 12 Bounded compatibility corrections, error mapping and resource lifecycles.
+- [x] 13 Official management page, container persistence and real-world acceptance on both sites.
+- [x] 14 Five-platform build process, distribution packages, checksums and license notices.
 
-## 发布验收
+## Release acceptance
 
-- [x] 国内与国际登录、保存、列表及请求由用户实测确认。
-- [x] 模型、工具、图片、reasoning、刷新及故障边界已有行为测试和宿主验收，用户接受首版能力范围。
-- [x] 账号卡片与模型弹窗使用可读名称，完整认证 ID 和管理设置保持；容器重启后记录恢复。
-- [x] Windows amd64、Linux amd64 已完成本地原生构建及宿主加载；五个平台的发布产物以对应 GitHub Actions 任务成功为发布条件。
-- [x] README、开发指南和 Release notes 对应当前安装、使用及发布流程。
-- [x] 发布包按白名单生成，包含版本、摘要和依赖许可；排除凭证、日志、缓存和参考目录。
-- [x] 本地质量门禁、LSP、索引同步及七维审查纳入交付流程。
-- [x] 本地提交完成准备，推送与发布等待用户指令。
+- [x] The user tested and confirmed login, saving, listing and requests for China and International.
+- [x] Behavioral tests and host acceptance checks cover models, tools, images, reasoning, refresh and failure boundaries. The user accepted the initial feature scope.
+- [x] Account cards and model dialogs use readable names while preserving full auth IDs and management settings. Records are restored after container restarts.
+- [x] Local native builds and host loading completed on Windows amd64 and Linux amd64. Release of the five platform artifacts requires successful corresponding GitHub Actions jobs.
+- [x] The README, development guide and Release notes reflect current installation, usage and release procedures.
+- [x] Release packages use an allowlist, include version information, digests and dependency licenses, and exclude credentials, logs, caches and reference directories.
+- [x] The delivery process includes the local quality gate, LSP, index sync and seven-dimension review.
+- [x] Preparations for a local commit are complete. Push and release await user instructions.
 
-## 验收依据
+## Basis for acceptance
 
-国内与国际真实登录及请求依据用户本次测试反馈。其余功能结合已有自动测试和实际宿主检查，由用户决定接受首版；本记录不将未逐项运行的真实账号组合记作额外实测。远程 workflow 的通过结果在实际执行时由 GitHub Actions 记录。
+Real China and International logins and requests are based on the user’s test feedback for this release. The user accepted the remaining initial features based on existing automated tests and actual host checks. This record does not count real-account combinations that were not individually exercised as additional tests. GitHub Actions records remote workflow successes when the workflows actually run.
 
-使用说明见 [README](../../README.md)，维护流程见 [开发指南](../development.md)。详细本机验证日志保留于忽略的 `out/`，不作为发布包内容。
+See the [README](../../README.md) for usage and the [development guide](../development.md) for maintenance. Detailed local verification logs remain in the ignored `out/` directory and are not part of the release package.
 
