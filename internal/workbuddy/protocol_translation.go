@@ -29,69 +29,85 @@ func supportedChatFormat(format string) bool {
 	}
 }
 
-func translateChatRequest(req executorRequest, native, model string, capabilities *CatalogModel) (*chatTranslation, []byte, error) {
-	source := req.SourceFormat
-	if source == "" {
-		source = req.Format
-	}
+func translateChatRequest(req executorRequest, native, model string, capabilities *CatalogModel) (*chatTranslation, []byte, toolNames, error) {
+	source := req.sourceFormat()
 	if !supportedChatFormat(req.Format) || !supportedChatFormat(source) {
-		return nil, nil, failure("unsupported_format", "WorkBuddy supports openai, openai-response, claude, and gemini formats", 400)
+		return nil, nil, toolNames{}, failure("unsupported_format", "WorkBuddy supports openai, openai-response, claude, and gemini formats", 400)
 	}
 	if len(req.Payload) > maxChatPayload || len(req.OriginalRequest) > maxChatPayload {
-		return nil, nil, failure("request_too_large", "chat payload exceeds the 32 MiB limit", 413)
+		return nil, nil, toolNames{}, failure("request_too_large", "chat payload exceeds the 32 MiB limit", 413)
 	}
 	payload := req.Payload
 	registry := builtin.Registry()
+	var names toolNames
 	if source != native {
 		var body map[string]json.RawMessage
 		if err := decode(req.Payload, &body); err != nil {
-			return nil, nil, err
+			return nil, nil, toolNames{}, err
 		}
 		if body == nil {
-			return nil, nil, failure("invalid_request", "chat payload must be a JSON object", 400)
+			return nil, nil, toolNames{}, failure("invalid_request", "chat payload must be a JSON object", 400)
 		}
 		var err error
-		payload, err = prepareTranslatedControls(source, payload, body, capabilities)
+		payload, names, err = prepareTranslatedControls(source, native, body, capabilities)
 		if err != nil {
-			return nil, nil, err
+			return nil, nil, toolNames{}, err
+		}
+		if source == "gemini" && native == "claude" {
+			// The SDK converter appends systemInstruction as a user turn. Hold it
+			// out of the converter and restore it as Claude's top-level system so
+			// a real first user message is never mistaken for the instruction.
+			payload, err = stripGeminiSystemInstruction(payload)
+			if err != nil {
+				return nil, nil, toolNames{}, err
+			}
 		}
 		from, to := translator.Format(source), translator.Format(native)
 		if !registry.HasRequestTransformer(from, to) {
-			return nil, nil, failure("unsupported_format", "WorkBuddy request translation is unavailable", 400)
+			return nil, nil, toolNames{}, failure("unsupported_format", "WorkBuddy request translation is unavailable", 400)
 		}
 		translated := registry.TranslateRequestEnvelope(context.Background(), from, to, translator.RequestEnvelope{Format: from, Model: model, Stream: true, Body: payload})
 		if translated.Err != nil {
-			return nil, nil, failure("invalid_request", "the client request cannot be represented by the selected WorkBuddy protocol", 400)
+			return nil, nil, toolNames{}, failure("invalid_request", "the client request cannot be represented by the selected WorkBuddy protocol", 400)
 		}
-		payload = translated.Body
+		payload = bytes.ReplaceAll(translated.Body, []byte(attributionGuard), []byte(attributionHeader))
+		payload, err = finishTranslatedControls(source, native, body, payload)
+		if err != nil {
+			return nil, nil, toolNames{}, err
+		}
 		if len(payload) > maxChatPayload {
-			return nil, nil, failure("request_too_large", "translated chat payload exceeds the 32 MiB limit", 413)
+			return nil, nil, toolNames{}, failure("request_too_large", "translated chat payload exceeds the 32 MiB limit", 413)
 		}
 	}
 	if req.Format == native {
-		return nil, payload, nil
+		return nil, payload, names, nil
 	}
 	from, to := translator.Format(native), translator.Format(req.Format)
 	// The registry indexes responses by the corresponding request route (to,
 	// from); TranslateStream/TranslateNonStream accept response direction.
 	if !registry.HasStreamResponseTransformer(to, from) || !registry.HasNonStreamResponseTransformer(to, from) {
-		return nil, nil, failure("unsupported_format", "WorkBuddy response translation is unavailable", 400)
+		return nil, nil, toolNames{}, failure("unsupported_format", "WorkBuddy response translation is unavailable", 400)
 	}
 	original := req.OriginalRequest
 	if len(original) == 0 {
 		original = req.Payload
 	}
-	return &chatTranslation{from: from, to: to, original: original, request: payload}, payload, nil
+	return &chatTranslation{from: from, to: to, original: original, request: payload}, payload, names, nil
 }
 
 func (prepared *preparedChat) consume(read func() ([]byte, bool, error), emit func([]byte) error) ([]byte, error) {
+	t := prepared.translation
 	consumeNative := func(emit func([]byte) error) ([]byte, error) {
 		if prepared.messages {
-			return consumeMessagesStream(read, prepared.model, emit)
+			return consumeMessagesStream(read, prepared.model, prepared.toolNames, emit)
 		}
-		return consumeChatStream(read, prepared.model, prepared.toolNames, emit)
+		tools := chatToolPolicy{names: prepared.toolNames, joinNames: len(prepared.toolNames.original) > 0}
+		if t != nil && t.from != t.to {
+			tools.joinNames = true
+			tools.validateArgs = t.to == translator.FormatClaude || t.to == translator.FormatGemini
+		}
+		return consumeChatStream(read, prepared.model, tools, emit)
 	}
-	t := prepared.translation
 	if t == nil || t.from == t.to {
 		return consumeNative(emit)
 	}
@@ -150,6 +166,12 @@ func (prepared *preparedChat) consume(read func() ([]byte, bool, error), emit fu
 				return nil, err
 			}
 		}
+		if t.from == translator.FormatOpenAI && t.to == translator.FormatOpenAIResponse {
+			out, err = responsesOutput(out)
+			if err != nil {
+				return nil, err
+			}
+		}
 		if t.from == translator.FormatOpenAI && t.to == translator.FormatClaude {
 			out, err = chat.claudeResult(out, false)
 			if err != nil {
@@ -204,11 +226,24 @@ func (prepared *preparedChat) consume(read func() ([]byte, bool, error), emit fu
 						return err
 					}
 				}
+				if t.from == translator.FormatOpenAI && t.to == translator.FormatOpenAIResponse {
+					chat.trackResponses(output)
+				}
 				if err := emitTranslatedRecord(output, emit); err != nil {
 					return err
 				}
 			}
-			return responseTranslationError(state)
+			if err := responseTranslationError(state); err != nil {
+				return err
+			}
+			if t.from == translator.FormatOpenAI && t.to == translator.FormatOpenAIResponse && !chat.terminal && bytes.Equal(bytes.TrimSpace(data), []byte("[DONE]")) {
+				final, err := chat.finalResponse()
+				if err != nil {
+					return err
+				}
+				return emit(final)
+			}
+			return nil
 		})
 	})
 	if err != nil {
@@ -538,6 +573,72 @@ func (m *messagesTranslation) responsesResult(payload []byte) ([]byte, error) {
 // and after the SDK call without merging reasoning into visible answer text.
 type chatResponseTranslation struct {
 	reasoning json.RawMessage
+	usage     map[string]json.RawMessage
+	finish    string
+	progress  []byte
+	events    int
+	terminal  bool
+}
+
+// trackResponses remembers what a final event needs if the SDK sends none.
+func (c *chatResponseTranslation) trackResponses(output []byte) {
+	c.events++
+	event, _, _ := bytes.Cut(output, []byte("\n"))
+	switch string(bytes.TrimSpace(bytes.TrimPrefix(event, []byte("event:")))) {
+	case "response.in_progress":
+		c.progress = bytes.Clone(output)
+	case "response.completed", "response.incomplete", "response.failed":
+		c.terminal = true
+	}
+}
+
+// finalResponse ends a Responses stream whose answer was empty. The SDK sends
+// no final event in that case and leaves the client waiting.
+func (c *chatResponseTranslation) finalResponse() ([]byte, error) {
+	invalid := func() error {
+		return failure("upstream_translation_failed", "WorkBuddy response could not be translated", 502)
+	}
+	_, data, _ := bytes.Cut(c.progress, []byte("data:"))
+	response := decodeJSONObject(decodeJSONObject(data)["response"])
+	if response == nil {
+		return nil, invalid()
+	}
+	kind, status := "response.completed", "completed"
+	if c.finish == "length" || c.finish == "content_filter" {
+		kind, status = "response.incomplete", "incomplete"
+		reason := "max_output_tokens"
+		if c.finish == "content_filter" {
+			reason = c.finish
+		}
+		response["incomplete_details"], _ = json.Marshal(map[string]string{"reason": reason})
+	}
+	response["status"], _ = json.Marshal(status)
+	response["output"] = json.RawMessage("[]")
+	response["error"] = json.RawMessage("null")
+	if c.usage != nil {
+		usage := make(map[string]json.RawMessage)
+		for from, to := range map[string]string{"prompt_tokens": "input_tokens", "completion_tokens": "output_tokens", "total_tokens": "total_tokens", "prompt_tokens_details": "input_tokens_details", "completion_tokens_details": "output_tokens_details"} {
+			if chatHasJSONValue(c.usage[from]) {
+				usage[to] = c.usage[from]
+			}
+		}
+		response["usage"], _ = json.Marshal(usage)
+	}
+	encoded, err := json.Marshal(map[string]any{"type": kind, "sequence_number": c.events + 1, "response": response})
+	if err != nil {
+		return nil, invalid()
+	}
+	return []byte("event: " + kind + "\ndata: " + string(encoded) + "\n\n"), nil
+}
+
+// responsesOutput adds the output list that the SDK omits for an empty answer.
+func responsesOutput(payload []byte) ([]byte, error) {
+	response := decodeJSONObject(payload)
+	if response == nil || chatHasJSONValue(response["output"]) {
+		return payload, nil
+	}
+	response["output"] = json.RawMessage("[]")
+	return json.Marshal(response)
 }
 
 func (c *chatResponseTranslation) normalizeNative(payload []byte, gemini bool) ([]byte, error) {
@@ -549,7 +650,8 @@ func (c *chatResponseTranslation) normalizeNative(payload []byte, gemini bool) (
 		return nil, err
 	}
 	var usage map[string]json.RawMessage
-	if json.Unmarshal(root["usage"], &usage) == nil {
+	if json.Unmarshal(root["usage"], &usage) == nil && usage != nil {
+		c.usage = usage
 		for _, key := range []string{"completion_tokens_details", "output_tokens_details"} {
 			var details map[string]json.RawMessage
 			if json.Unmarshal(usage[key], &details) == nil && chatHasJSONValue(details["reasoning_tokens"]) {
@@ -558,33 +660,39 @@ func (c *chatResponseTranslation) normalizeNative(payload []byte, gemini bool) (
 			}
 		}
 	}
-	if !gemini {
-		return payload, nil
-	}
 	var choices []map[string]json.RawMessage
 	if err := json.Unmarshal(root["choices"], &choices); err != nil {
 		return nil, err
 	}
 	changed := false
 	for _, choice := range choices {
+		if chatHasFinishReason(choice["finish_reason"]) {
+			c.finish = compatibilityString(choice["finish_reason"])
+		}
 		key := "delta"
 		if _, ok := choice["message"]; ok {
 			key = "message"
 		}
-		var message map[string]json.RawMessage
-		if json.Unmarshal(choice[key], &message) != nil || message == nil {
-			continue
+		message := decodeJSONObject(choice[key])
+		if message == nil {
+			message = make(map[string]json.RawMessage)
+			changed = true
 		}
-		if !chatHasJSONValue(message["reasoning"]) && !chatHasJSONValue(message["reasoning_details"]) {
-			continue
+		// No converter knows refusals, so they reach the client as answer text.
+		if refusal := compatibilityString(message["refusal"]); refusal != "" {
+			message["content"], _ = json.Marshal(compatibilityString(message["content"]) + refusal)
+			delete(message, "refusal")
+			changed = true
 		}
-		var texts []string
-		for _, field := range []string{"reasoning_content", "reasoning", "reasoning_details"} {
-			texts = append(texts, translatedReasoningTexts(message[field])...)
+		if gemini && (chatHasJSONValue(message["reasoning"]) || chatHasJSONValue(message["reasoning_details"])) {
+			var texts []string
+			for _, field := range []string{"reasoning_content", "reasoning", "reasoning_details"} {
+				texts = append(texts, translatedReasoningTexts(message[field])...)
+			}
+			message["reasoning_content"], _ = json.Marshal(texts)
+			changed = true
 		}
-		message["reasoning_content"], _ = json.Marshal(texts)
 		choice[key], _ = json.Marshal(message)
-		changed = true
 	}
 	if !changed {
 		return payload, nil
@@ -665,21 +773,161 @@ func (c *chatResponseTranslation) claudeResult(payload []byte, streaming bool) (
 	return out.Bytes(), err
 }
 
-// Normalize explicit effort onto an advertised account level before the SDK maps
-// a level to a Messages token budget. The mapped level is written back so that
-// conversion cannot revive an unadvertised value.
-func prepareTranslatedControls(source string, payload []byte, body map[string]json.RawMessage, capabilities *CatalogModel) ([]byte, error) {
+// Check the content, then normalize explicit effort onto an advertised account
+// level before the SDK maps a level to a Messages token budget. The mapped level
+// is written back so that conversion cannot revive an unadvertised value.
+func prepareTranslatedControls(source, native string, body map[string]json.RawMessage, capabilities *CatalogModel) ([]byte, toolNames, error) {
+	if source == "gemini" {
+		normalizeGeminiKeys(body)
+	}
 	if err := validateTranslatedOutput(source, body); err != nil {
-		return nil, err
+		return nil, toolNames{}, err
 	}
-	changed, err := rewriteSourceEffort(source, body, capabilities)
+	names, err := prepareSourceContent(source, native, body)
 	if err != nil {
-		return nil, err
+		return nil, toolNames{}, err
 	}
-	if !changed {
+	if _, err := rewriteSourceEffort(source, body, capabilities); err != nil {
+		return nil, toolNames{}, err
+	}
+	payload, err := encodeVerbatim(body)
+	return payload, names, err
+}
+
+const messagesMinimumBudget = 1024
+
+func stripGeminiSystemInstruction(payload []byte) ([]byte, error) {
+	var body map[string]json.RawMessage
+	if err := json.Unmarshal(payload, &body); err != nil {
+		return nil, failure("invalid_request", "the client request cannot be represented by the selected WorkBuddy protocol", 400)
+	}
+	_, camel := body["systemInstruction"]
+	_, snake := body["system_instruction"]
+	if !camel && !snake {
 		return payload, nil
 	}
-	return json.Marshal(body)
+	delete(body, "systemInstruction")
+	delete(body, "system_instruction")
+	encoded, err := encodeVerbatim(body)
+	if err != nil {
+		return nil, failure("invalid_request", "the client request cannot be represented by the selected WorkBuddy protocol", 400)
+	}
+	return encoded, nil
+}
+
+func geminiSystemText(body map[string]json.RawMessage) string {
+	var raw json.RawMessage
+	for _, key := range []string{"systemInstruction", "system_instruction"} {
+		if value := body[key]; chatHasJSONValue(value) {
+			raw = value
+			break
+		}
+	}
+	if raw == nil {
+		return ""
+	}
+	system := decodeJSONObject(raw)
+	if system == nil {
+		return ""
+	}
+	var parts []jsonObject
+	if json.Unmarshal(system["parts"], &parts) != nil {
+		if part := decodeJSONObject(system["parts"]); part != nil {
+			parts = []jsonObject{part}
+		}
+	}
+	var text strings.Builder
+	for _, part := range parts {
+		var thought bool
+		if json.Unmarshal(part["thought"], &thought) == nil && thought {
+			continue
+		}
+		if !contentIsString(part["text"]) {
+			continue
+		}
+		if text.Len() > 0 {
+			text.WriteString("\n")
+		}
+		text.WriteString(compatibilityString(part["text"]))
+	}
+	return text.String()
+}
+
+// finishTranslatedControls restores sampling settings the SDK leaves out and
+// keeps a Messages request within the limits that Anthropic documents.
+func finishTranslatedControls(source, native string, body map[string]json.RawMessage, payload []byte) ([]byte, error) {
+	var request map[string]json.RawMessage
+	if err := json.Unmarshal(payload, &request); err != nil {
+		return nil, failure("invalid_request", "the client request cannot be represented by the selected WorkBuddy protocol", 400)
+	}
+	if source == "gemini" && native == "claude" {
+		if text := geminiSystemText(body); text != "" {
+			blocks := []map[string]string{{"type": "text", "text": text}}
+			if err := compatibilitySet(request, "system", blocks); err != nil {
+				return nil, err
+			}
+		}
+	}
+	settings, topP, topK := body, "top_p", "top_k"
+	if source == "gemini" {
+		settings, topP, topK = decodeJSONObject(body["generationConfig"]), "topP", "topK"
+	}
+	for from, to := range map[string]string{"temperature": "temperature", topP: "top_p", topK: "top_k"} {
+		if chatHasJSONValue(settings[from]) && !chatHasJSONValue(request[to]) {
+			request[to] = settings[from]
+		}
+	}
+	if native != "claude" {
+		return json.Marshal(request)
+	}
+	number := func(raw json.RawMessage) (float64, bool) {
+		var value float64
+		return value, chatHasJSONValue(raw) && json.Unmarshal(raw, &value) == nil
+	}
+	thinking := decodeJSONObject(request["thinking"])
+	if compatibilityString(thinking["type"]) == "enabled" {
+		// Thinking counts against max_tokens and must stay below it. A dynamic
+		// budget has no number of its own and takes the largest allowed value.
+		limit, _ := number(request["max_tokens"])
+		budget, fixed := number(thinking["budget_tokens"])
+		if !fixed {
+			budget = limit
+		}
+		if capped := min(budget, limit-1); capped < messagesMinimumBudget {
+			delete(request, "thinking")
+			thinking = nil
+		} else if capped < budget || !fixed {
+			if err := compatibilitySet(thinking, "budget_tokens", int64(capped)); err != nil {
+				return nil, err
+			}
+			if err := compatibilitySet(request, "thinking", thinking); err != nil {
+				return nil, err
+			}
+		}
+	}
+	temperature, hasTemperature := number(request["temperature"])
+	if kind := compatibilityString(thinking["type"]); kind != "" && kind != "disabled" {
+		// Anthropic refuses other sampling values while thinking is active.
+		if hasTemperature && temperature != 1 {
+			delete(request, "temperature")
+		}
+		if value, ok := number(request["top_p"]); ok && value < 0.95 {
+			delete(request, "top_p")
+		}
+		delete(request, "top_k")
+	} else if hasTemperature && temperature > 1 {
+		request["temperature"] = json.RawMessage("1") // Messages ends at 1, Chat at 2.
+	}
+	if chatHasJSONValue(request["temperature"]) && chatHasJSONValue(request["top_p"]) {
+		delete(request, "top_p") // Anthropic accepts only one of the two.
+	}
+	if source == "openai-response" {
+		if err := finishClaudeResponsesControls(body, request); err != nil {
+			return nil, err
+		}
+	}
+	ensureClaudeToolChoiceHasTools(request)
+	return json.Marshal(request)
 }
 
 func validateTranslatedOutput(source string, body map[string]json.RawMessage) error {
@@ -690,9 +938,6 @@ func validateTranslatedOutput(source string, body map[string]json.RawMessage) er
 		if nonemptyChatValue(body[field]) {
 			return unsupported()
 		}
-	}
-	if source == "openai" && nonemptyChatValue(body["thinking"]) {
-		return failure("unsupported_feature", "Chat thinking controls must use reasoning effort", 400)
 	}
 	modalities := body["modalities"]
 	if source == "gemini" {
@@ -705,18 +950,6 @@ func validateTranslatedOutput(source string, body map[string]json.RawMessage) er
 		var values []string
 		if json.Unmarshal(modalities, &values) != nil || len(values) != 1 || !strings.EqualFold(values[0], "text") {
 			return unsupported()
-		}
-	}
-	if source == "openai-response" {
-		var tools []struct {
-			Type string `json:"type"`
-		}
-		if json.Unmarshal(body["tools"], &tools) == nil {
-			for _, tool := range tools {
-				if tool.Type == "image_generation" {
-					return unsupported()
-				}
-			}
 		}
 	}
 	return nil

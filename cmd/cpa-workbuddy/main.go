@@ -35,10 +35,17 @@ func cliproxy_plugin_init(host *C.cliproxy_host_api, api *C.cliproxy_plugin_api)
 	nativeLifecycleMu.Lock()
 	defer nativeLifecycleMu.Unlock()
 	nativeMu.Lock()
-	defer nativeMu.Unlock()
 	if initialized {
-		return -3
+		if native == nil || !native.Quiesced() {
+			nativeMu.Unlock()
+			return -3
+		}
+		previous := native
+		nativeMu.Unlock()
+		previous.Shutdown()
+		nativeMu.Lock()
 	}
+	defer nativeMu.Unlock()
 	// The host owns its table, so retain the callbacks and opaque context by
 	// value rather than retaining the handshake's table address.
 	hostAPI := *host

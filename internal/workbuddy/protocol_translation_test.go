@@ -457,6 +457,257 @@ func TestProtocolTranslationRetainsMessagesLengthTerminationAndLateUsage(t *test
 	}
 }
 
+func TestThinkingRequestBoundaries(t *testing.T) {
+	const config = `{"agents":[{"name":"cli","models":["chat-low","claude-low","chat-unset","claude-unset","claude-opus-4-6"]}],"models":[
+ {"id":"claude-opus-4-6","reasoning":{"supportedEfforts":["low","high"],"defaultEffort":"high"}},
+ {"id":"chat-low","reasoning":{"supportedEfforts":["low","high"],"defaultEffort":"low"}},
+ {"id":"claude-low","reasoning":{"supportedEfforts":["low","high"],"defaultEffort":"low"}},
+ {"id":"chat-unset","reasoning":{"supportedEfforts":["low","high"]}},
+ {"id":"claude-unset","reasoning":{"supportedEfforts":["low","high"]}}]}`
+	s := workbuddy.New()
+	defer s.Close()
+	auth, _ := discoverChatCapabilities(t, "workbuddy", "thinking-boundaries", config)
+	t.Run("adaptive", func(t *testing.T) {
+		payload := []byte(`{"messages":[{"role":"user","content":"hi"}],"thinking":{"type":"enabled"},"reasoning_effort":null}`)
+		req := requestProtocolInput(auth, "wb/claude-opus-4-6", payload)
+		h := &responseStreamHost{chunks: responseChunks(translationUpstream("claude", "ok"), 7), closed: make(chan struct{})}
+		var sent httpRequest
+		_, err := invoke(s, context.Background(), "executor.execute", req, func(method string, raw []byte) ([]byte, error) {
+			if method == "host.http.do_stream" {
+				if err := json.Unmarshal(raw, &sent); err != nil {
+					return nil, err
+				}
+			}
+			return h.call(method, raw)
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		body := messagesRequestBody(t, sent)
+		var output struct{ Effort string }
+		if json.Unmarshal(body["output_config"], &output) != nil || output.Effort != "high" {
+			t.Fatalf("output_config=%s thinking=%s", body["output_config"], body["thinking"])
+		}
+	})
+	for _, route := range []struct{ native, prefix string }{{"openai", "chat-"}, {"claude", "claude-"}} {
+		for _, tc := range []struct {
+			name, source, format, model, controls, want string
+			stream                                      bool
+		}{
+			{"stream", "openai", "openai", "low", `"thinking":{"type":"enabled"}`, "low", true},
+			{"response format", "openai", "openai-response", "low", `"thinking":{"type":"enabled"},"reasoning_effort":"high"`, "high", false},
+			{"implicit source", "", "openai", "low", `"thinking":{"type":"enabled"}`, "low", false},
+			{"no default", "openai", "openai", "unset", `"thinking":{"type":"enabled"}`, "", false},
+			{"absent empty top", "openai", "openai", "low", `"reasoning_effort":"","reasoning":{"effort":"low"}`, "nested", false},
+			{"absent null top", "openai", "openai", "low", `"reasoning_effort":null,"reasoning":{"effort":"low"}`, "nested", false},
+			{"responses", "openai-response", "openai-response", "low", `"thinking":{"type":"disabled"}`, "default", false},
+			{"gemini", "gemini", "gemini", "low", `"thinking":{"type":"disabled"}`, "default", false},
+		} {
+			t.Run(route.native+"/"+tc.name, func(t *testing.T) {
+				source := tc.source
+				if source == "" {
+					source = tc.format
+				}
+				payload := []byte(strings.TrimSuffix(translationRequests[source], "}") + "," + tc.controls + "}")
+				req := requestProtocolInput(auth, "wb/"+route.prefix+tc.model, payload)
+				req["Format"] = tc.format
+				if tc.source == "" {
+					delete(req, "SourceFormat")
+				} else {
+					req["SourceFormat"] = tc.source
+				}
+				method := "executor.execute"
+				if tc.stream {
+					method = "executor.execute_stream"
+					req["Stream"] = true
+					req["stream_id"] = "response-downstream"
+				}
+				h := &responseStreamHost{chunks: responseChunks(translationUpstream(route.native, "ok"), 7), closed: make(chan struct{})}
+				var sent httpRequest
+				_, err := invoke(s, context.Background(), method, req, func(method string, raw []byte) ([]byte, error) {
+					if method == "host.http.do_stream" {
+						if err := json.Unmarshal(raw, &sent); err != nil {
+							return nil, err
+						}
+					}
+					return h.call(method, raw)
+				})
+				if err != nil {
+					t.Fatal(err)
+				}
+				if tc.stream {
+					<-h.closed
+					if h.streamError != "" || len(h.emitted) == 0 {
+						t.Fatalf("stream failed: %s", h.streamError)
+					}
+				}
+				if route.native == "openai" {
+					body := requestProtocolBody(t, sent)
+					want := tc.want
+					if want == "default" {
+						want = "low"
+					}
+					if want == "nested" {
+						var original map[string]json.RawMessage
+						if err := json.Unmarshal(payload, &original); err != nil {
+							t.Fatal(err)
+						}
+						if string(body["reasoning"]) != `{"effort":"low"}` || string(original["reasoning_effort"]) != string(body["reasoning_effort"]) {
+							t.Fatalf("unexpected reasoning: %s %s", body["reasoning"], body["reasoning_effort"])
+						}
+						return
+					}
+					if want != "" {
+						want = `"` + want + `"`
+					}
+					if body["thinking"] != nil || string(body["reasoning_effort"]) != want {
+						t.Fatalf("thinking=%s effort=%s want %s", body["thinking"], body["reasoning_effort"], want)
+					}
+					return
+				}
+				body := messagesRequestBody(t, sent)
+				budget := map[string]int{"low": 1024, "high": 24576}[tc.want]
+				if budget == 0 {
+					if body["thinking"] != nil || body["output_config"] != nil {
+						t.Fatalf("unexpected thinking=%s output_config=%s", body["thinking"], body["output_config"])
+					}
+					return
+				}
+				var thinking struct {
+					Type   string
+					Budget int `json:"budget_tokens"`
+				}
+				if json.Unmarshal(body["thinking"], &thinking) != nil || thinking.Type != "enabled" || thinking.Budget != budget {
+					t.Fatalf("thinking=%s want budget %d", body["thinking"], budget)
+				}
+			})
+		}
+	}
+}
+
+func TestOpenAIThinkingAcrossRoutes(t *testing.T) {
+	const config = `{"agents":[{"name":"cli","models":["common","claude-common","chat-locked","claude-locked"]}],"models":[{"id":"common","reasoning":{"supportedEfforts":["low","high"],"defaultEffort":"high","canDisableThinking":true}},{"id":"claude-common","reasoning":{"supportedEfforts":["low","high"],"defaultEffort":"high","canDisableThinking":true}},{"id":"chat-locked","onlyReasoning":true,"reasoning":{"supportedEfforts":["high"]}},{"id":"claude-locked","onlyReasoning":true,"reasoning":{"supportedEfforts":["high"]}}]}`
+	s := workbuddy.New()
+	defer s.Close()
+	auth, _ := discoverChatCapabilities(t, "workbuddy", "thinking-routes", config)
+	for _, route := range []struct{ native, model, locked string }{{"openai", "common", "chat-locked"}, {"claude", "claude-common", "claude-locked"}} {
+		for _, tc := range []struct{ name, controls, want, problem string }{
+			{"explicit", `{"type":"enabled"},"reasoning_effort":"low"`, "low", ""},
+			{"nested", `{"type":"enabled"},"reasoning":{"effort":"low"}`, "low", ""},
+			{"default", `{"type":"enabled","clear_thinking":false}`, "high", ""},
+			{"budget", `{"type":"enabled","budget_tokens":8192}`, "high", ""},
+			{"disabled", `{"type":"disabled"}`, "none", ""},
+			{"matching", `{"type":"disabled"},"reasoning":{"effort":"none"}`, "none", ""},
+			{"uppercase", `{"type":"disabled"},"reasoning":{"effort":"NONE"}`, "none", ""},
+			{"padded", `{"type":"disabled"},"reasoning":{"effort":" None "}`, "none", ""},
+			{"nested empty top", `{"type":"enabled"},"reasoning_effort":"","reasoning":{"effort":"low"}`, "low", ""},
+			{"nested null top", `{"type":"enabled"},"reasoning_effort":null,"reasoning":{"effort":"low"}`, "low", ""},
+			{"short limit", `{"type":"enabled"},"max_tokens":1024`, "omit", ""},
+			{"short empty effort", `{"type":"enabled"},"max_tokens":1024,"reasoning_effort":null`, "omit", ""},
+			{"locked", `{"type":"disabled"}`, "", "does not support"},
+			{"conflict", `{"type":"disabled"},"reasoning_effort":"low"`, "", "conflicts"},
+			{"nested conflict", `{"type":"disabled"},"reasoning":{"effort":"high"}`, "", "conflicts"},
+			{"missing type", `{"clear_thinking":false}`, "", "thinking.type"},
+			{"unknown", `{"type":"adaptive"}`, "", "thinking.type"},
+			{"bad type", `{"type":true}`, "", "thinking.type"},
+			{"scalar", `true`, "", "thinking.type"},
+			{"absent", ``, "default", ""},
+			{"null", `null`, "default", ""},
+			{"empty object", `{}`, "default", ""},
+			{"empty array", `[]`, "default", ""},
+			{"null effort", `{"type":"enabled"},"reasoning_effort":null`, "high", ""},
+			{"empty effort", `{"type":"enabled"},"reasoning_effort":""`, "high", ""},
+			{"null nested effort", `{"type":"enabled"},"reasoning":{"effort":null}`, "high", ""},
+			{"both empty", `{"type":"enabled"},"reasoning_effort":"","reasoning":{"effort":null}`, "high", ""},
+			{"empty nested explicit top", `{"type":"enabled"},"reasoning_effort":"low","reasoning":{"effort":""}`, "low", ""},
+			{"both none", `{"type":"disabled"},"reasoning_effort":"NONE","reasoning":{"effort":" none "}`, "none", ""},
+			{"false", `false`, "default", ""},
+			{"empty string", `""`, "default", ""},
+			{"unset with effort", `null,"reasoning_effort":"low"`, "low", ""},
+		} {
+			t.Run(route.native+"/"+tc.name, func(t *testing.T) {
+				model := route.model
+				if tc.name == "locked" {
+					model = route.locked
+				}
+				controls := tc.controls
+				if controls != "" {
+					controls = `,"thinking":` + controls
+				}
+				payload := []byte(`{"messages":[{"role":"user","content":"hi"}]` + controls + "}")
+				h := &responseStreamHost{chunks: responseChunks(translationUpstream(route.native, "ok"), 7), closed: make(chan struct{})}
+				var sent httpRequest
+				_, err := invoke(s, context.Background(), "executor.execute", requestProtocolInput(auth, "wb/"+model, payload), func(method string, raw []byte) ([]byte, error) {
+					if method == "host.http.do_stream" {
+						if err := json.Unmarshal(raw, &sent); err != nil {
+							return nil, err
+						}
+					}
+					return h.call(method, raw)
+				})
+				if tc.problem != "" {
+					if detail, ok := errors.AsType[*workbuddy.Error](err); !ok || detail.HTTPStatus != 400 || !strings.Contains(detail.Message, tc.problem) || sent.Body != nil {
+						t.Fatalf("want local 400 containing %q, got %v, sent=%v", tc.problem, err, sent.Body != nil)
+					}
+					return
+				}
+				if err != nil {
+					t.Fatal(err)
+				}
+				if route.native == "openai" {
+					body := requestProtocolBody(t, sent)
+					effort := body["reasoning_effort"]
+					if strings.HasPrefix(tc.name, "nested") {
+						var reasoning map[string]json.RawMessage
+						if err := json.Unmarshal(body["reasoning"], &reasoning); err != nil {
+							t.Fatal(err)
+						}
+						effort = reasoning["effort"]
+						if top := string(body["reasoning_effort"]); top != "" && top != "null" && top != `""` && top != string(effort) {
+							t.Fatalf("top effort %s conflicts with nested %s", top, effort)
+						}
+					}
+					want := tc.want
+					if want == "default" {
+						want = "high"
+					}
+					if want == "omit" {
+						if body["thinking"] != nil || effort != nil {
+							t.Fatalf("unexpected thinking=%s effort=%s", body["thinking"], effort)
+						}
+						return
+					}
+					if body["thinking"] != nil || string(effort) != `"`+want+`"` {
+						t.Fatalf("thinking=%s effort=%s, want only %s", body["thinking"], effort, tc.want)
+					}
+					return
+				}
+				body := messagesRequestBody(t, sent)
+				if tc.want == "default" || tc.want == "omit" {
+					if body["thinking"] != nil || body["output_config"] != nil {
+						t.Fatalf("expected Messages defaults, got thinking=%s output_config=%s", body["thinking"], body["output_config"])
+					}
+					return
+				}
+				var thinking map[string]any
+				if err := json.Unmarshal(body["thinking"], &thinking); err != nil {
+					t.Fatal(err)
+				}
+				kind, budget := "enabled", map[string]float64{"low": 1024, "high": 24576}[tc.want]
+				if tc.want == "none" {
+					kind = "disabled"
+					if _, present := thinking["budget_tokens"]; present {
+						t.Fatalf("disabled thinking includes budget: %s", body["thinking"])
+					}
+				}
+				if stringValue(thinking["type"]) != kind || number(thinking["budget_tokens"]) != budget || thinking["clear_thinking"] != nil {
+					t.Fatalf("thinking=%s, want %s budget %g", body["thinking"], kind, budget)
+				}
+			})
+		}
+	}
+}
+
 func TestProtocolTranslationMapsEffortOntoAccountBeforeBudget(t *testing.T) {
 	inputs := map[string]string{
 		"openai":          `{"messages":[{"role":"user","content":"hello"}],"reasoning":{"effort":"low"}}`,
@@ -666,7 +917,7 @@ func TestProtocolTranslationRestoresToolNamesBeforeClientConversion(t *testing.T
 func TestProtocolTranslationDoesNotSilentlyDropImageOutputRequests(t *testing.T) {
 	for source, payload := range map[string]string{
 		"openai":          `{"messages":[{"role":"user","content":"draw"}],"modalities":["image"]}`,
-		"openai-response": `{"input":"draw","tools":[{"type":"image_generation"}]}`,
+		"openai-response": `{"input":"draw","tools":[{"type":"image_generation"}],"tool_choice":{"type":"image_generation"}}`,
 		"gemini":          `{"contents":[{"role":"user","parts":[{"text":"draw"}]}],"generationConfig":{"responseModalities":["IMAGE"]}}`,
 	} {
 		t.Run(source, func(t *testing.T) {

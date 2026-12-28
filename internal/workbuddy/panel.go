@@ -4,6 +4,8 @@ import (
 	"context"
 	_ "embed"
 	"encoding/json"
+	"fmt"
+	"maps"
 	"net/http"
 	"net/url"
 	"slices"
@@ -39,6 +41,7 @@ type DashboardAccount struct {
 	TokenExpired  bool               `json:"token_expired"`
 	Quota         *QuotaSnapshot     `json:"quota,omitempty"`
 	DailyStatus   *DailyActionResult `json:"daily_status,omitempty"`
+	DailyError    string             `json:"daily_error,omitempty"`
 	// ModelCooldowns lists model-scoped usage windows that have not reopened yet.
 	ModelCooldowns []ModelCooldown `json:"model_cooldowns,omitempty"`
 	Error          string          `json:"error,omitempty"`
@@ -117,7 +120,9 @@ func (s *Service) HandleManagement(ctx context.Context, callbackID string, call 
 		return jsonManagementResult(http.StatusOK, resp)
 
 	case method == http.MethodPost && path == base+"/usage/reset":
-		s.usage.reset()
+		if err := s.usage.reset(); err != nil {
+			return ManagementResult{}, failure("usage_reset_failed", "usage statistics were not reset: "+err.Error(), 500)
+		}
 		return jsonManagementResult(http.StatusOK, map[string]any{"ok": true})
 
 	case method == http.MethodGet && path == base+"/models":
@@ -255,11 +260,7 @@ func (s *Service) HandleManagement(ctx context.Context, callbackID string, call 
 		})
 
 	case method == http.MethodPut && path == base+"/settings":
-		nextCfg := s.Config()
-		if err := decode(body, &nextCfg); err != nil {
-			return ManagementResult{}, err
-		}
-		if err := s.UpdateConfig(nextCfg); err != nil {
+		if err := s.editConfig(func(cfg *PluginConfig) error { return decode(body, cfg) }); err != nil {
 			return ManagementResult{}, err
 		}
 		return jsonManagementResult(http.StatusOK, map[string]any{
@@ -296,6 +297,11 @@ func (s *Service) buildDashboard(ctx context.Context, callbackID string, call fu
 	accounts := make([]DashboardAccount, len(entries))
 	blockedByAccount := make([][]BlockedModel, len(entries))
 	guardAccounts := make([]*freeGuardAccount, len(entries))
+	failed := make([]bool, len(entries))
+	s.freeGuardMu.Lock()
+	oldGuard := make(map[string]freeGuardAccount, len(s.freeGuardAccounts))
+	maps.Copy(oldGuard, s.freeGuardAccounts)
+	s.freeGuardMu.Unlock()
 	sem := make(chan struct{}, 4)
 	var wg sync.WaitGroup
 	now := time.Now().UTC()
@@ -345,10 +351,17 @@ func (s *Service) buildDashboard(ctx context.Context, callbackID string, call fu
 					item.RefreshExpAt = &rexp
 				}
 			} else {
+				failed[idx] = true
 				item.Error = rErr.Error()
 			}
 
 			if refresh && !e.Disabled && rErr == nil {
+				adoptCurrent := func(next hostAuthRecord) {
+					if next.Auth.ID != "" && next.Auth.ID == rec.Auth.ID && next.AuthIndex == rec.AuthIndex &&
+						sameCredentialAccount(rec.Stored, next.Stored) {
+						rec = next
+					}
+				}
 				if freshRec, fErr := s.ensureFreshCredential(ctx, callbackID, call, rec); fErr == nil {
 					rec = freshRec
 				}
@@ -361,15 +374,36 @@ func (s *Service) buildDashboard(ctx context.Context, callbackID string, call fu
 					rec = nextRec
 				} else {
 					item.Error = qErr.Error()
+					adoptCurrent(nextRec)
 				}
-				if daily, _, dErr := s.ProbeAccountDailyStatus(ctx, callbackID, call, rec); dErr == nil {
+				if daily, dailyRec, dErr := s.ProbeAccountDailyStatus(ctx, callbackID, call, rec); dErr == nil {
 					item.DailyStatus = &daily
+					adoptCurrent(dailyRec)
+				} else {
+					item.DailyError = dErr.Error()
+					adoptCurrent(dailyRec)
 				}
 				mu.Unlock()
 			} else {
 				cached := s.cachedBilling(accountBillingKey(e.ID, e.AuthIndex))
 				item.Quota = cached.Quota
 				item.DailyStatus = cached.DailyStatus
+			}
+			if rErr == nil {
+				if rec.Stored.ExpiresAt.IsZero() {
+					item.ExpiresAt = nil
+					item.TokenExpired = false
+				} else {
+					exp := rec.Stored.ExpiresAt.UTC()
+					item.ExpiresAt = &exp
+					item.TokenExpired = !exp.After(now)
+				}
+				if rec.Stored.RefreshExpiresAt != nil {
+					rexp := rec.Stored.RefreshExpiresAt.UTC()
+					item.RefreshExpAt = &rexp
+				} else {
+					item.RefreshExpAt = nil
+				}
 			}
 			item.ModelCooldowns = s.modelCooldownsFor(e.ID, e.AuthIndex)
 			if rErr == nil && validModelSnapshot(rec.Stored.ModelSnapshot, rec.Auth.ID, rec.Site.id) {
@@ -378,10 +412,8 @@ func (s *Service) buildDashboard(ctx context.Context, callbackID string, call fu
 					exposed = filterCatalogModels(rec.Site.id, exposed)
 				}
 				blockedByAccount[idx] = freeBlockedModels(rec.Stored, rec.Auth.ID, rec.Site.id, exposed, s.Config())
-				if !e.Disabled {
-					if acct, ok := newFreeGuardAccount(rec.Auth.ID, rec.Site.id, rec.Stored); ok {
-						guardAccounts[idx] = &acct
-					}
+				if acct, ok := newFreeGuardAccount(rec.Auth.ID, rec.Site.id, rec.Stored); ok {
+					guardAccounts[idx] = &acct
 				}
 			}
 
@@ -389,10 +421,17 @@ func (s *Service) buildDashboard(ctx context.Context, callbackID string, call fu
 		}(i, entry)
 	}
 	wg.Wait()
+	if ctx.Err() != nil {
+		return DashboardResponse{}, failure("request_cancelled", "WorkBuddy dashboard load was cancelled or expired", 408)
+	}
 	guardMap := make(map[string]freeGuardAccount, len(guardAccounts))
-	for _, acct := range guardAccounts {
+	for i, acct := range guardAccounts {
 		if acct != nil {
 			guardMap[acct.authID] = *acct
+			continue
+		}
+		if previous, ok := oldGuard[entries[i].ID]; ok {
+			guardMap[previous.authID] = previous
 		}
 	}
 	s.replaceFreeGuardAccounts(guardMap)
@@ -417,15 +456,19 @@ func (s *Service) refreshCredits(ctx context.Context, callbackID string, call fu
 		}
 		rec, rErr := s.resolveAuthRecord(ctx, callbackID, call, authIndex, nil)
 		var daily *DailyActionResult
-		var authID string
+		var authID, dailyError string
 		if rErr == nil {
 			authID = rec.Auth.ID
 			mu := s.accountLock(rec.AuthIndex)
 			mu.Lock()
 			if d, _, dErr := s.ProbeAccountDailyStatus(ctx, callbackID, call, rec); dErr == nil {
 				daily = &d
+			} else {
+				dailyError = dErr.Error()
 			}
 			mu.Unlock()
+		} else {
+			dailyError = rErr.Error()
 		}
 		return []DashboardAccount{{
 			AuthIndex:      authIndex,
@@ -433,6 +476,7 @@ func (s *Service) refreshCredits(ctx context.Context, callbackID string, call fu
 			Scope:          snap.Scope,
 			Quota:          &snap,
 			DailyStatus:    daily,
+			DailyError:     dailyError,
 			ModelCooldowns: s.modelCooldownsFor(authID, authIndex),
 		}}, nil
 	}
@@ -465,9 +509,13 @@ func (s *Service) fetchAccountModels(ctx context.Context, callbackID string, cal
 	}
 	if !refresh && validModelSnapshot(rec.Stored.ModelSnapshot, rec.Auth.ID, rec.Site.id) {
 		capturedAt := rec.Stored.ModelSnapshot.CapturedAt.UTC()
-		models := rec.Stored.ModelSnapshot.Models
+		rawModels := rec.Stored.ModelSnapshot.Models
 		if s.excludeAutoModelsEnabled() {
-			models = filterCatalogModels(rec.Site.id, models)
+			rawModels = filterCatalogModels(rec.Site.id, rawModels)
+		}
+		models := rawModels
+		if s.smartModelAggregationEnabled() {
+			models = aggregateCatalogModels(models)
 		}
 		return AccountModelsResponse{
 			AuthIndex:         rec.AuthIndex,
@@ -478,7 +526,7 @@ func (s *Service) fetchAccountModels(ctx context.Context, callbackID string, cal
 			Source:            "snapshot",
 			Models:            models,
 			ModelCooldowns:    s.modelCooldownsFor(rec.Auth.ID, authIndex),
-			FreeBlockedModels: freeBlockedModels(rec.Stored, rec.Auth.ID, rec.Site.id, models, s.Config()),
+			FreeBlockedModels: freeBlockedModels(rec.Stored, rec.Auth.ID, rec.Site.id, rawModels, s.Config()),
 		}, nil
 	}
 
@@ -521,16 +569,20 @@ func (s *Service) fetchAccountModels(ctx context.Context, callbackID string, cal
 	rec.Stored.ModelDiscoveryFailure = ""
 	s.recordFreeGuardAccount(rec.Auth.ID, rec.Site.id, rec.Stored)
 	if nextAuth, aErr := authFromCredential(rec.Stored, rec.Auth.Metadata); aErr == nil {
-		if saveErr := hostAuthSaveCredential(call, rec, nextAuth); saveErr != nil {
+		if _, saveErr := hostAuthSaveCredential(call, rec, nextAuth); saveErr != nil {
 			emitHostLog(call, callbackID, "warn", "WorkBuddy failed to persist model snapshot", map[string]any{
 				"auth_index": rec.AuthIndex,
 				"error":      saveErr.Error(),
 			})
 		}
 	}
-	exposedModels := models
+	rawModels := models
 	if s.excludeAutoModelsEnabled() {
-		exposedModels = filterCatalogModels(rec.Site.id, exposedModels)
+		rawModels = filterCatalogModels(rec.Site.id, rawModels)
+	}
+	exposedModels := rawModels
+	if s.smartModelAggregationEnabled() {
+		exposedModels = aggregateCatalogModels(exposedModels)
 	}
 	return AccountModelsResponse{
 		AuthIndex:         rec.AuthIndex,
@@ -541,7 +593,7 @@ func (s *Service) fetchAccountModels(ctx context.Context, callbackID string, cal
 		Source:            "live",
 		Models:            exposedModels,
 		ModelCooldowns:    s.modelCooldownsFor(rec.Auth.ID, authIndex),
-		FreeBlockedModels: freeBlockedModels(rec.Stored, rec.Auth.ID, rec.Site.id, exposedModels, s.Config()),
+		FreeBlockedModels: freeBlockedModels(rec.Stored, rec.Auth.ID, rec.Site.id, rawModels, s.Config()),
 	}, nil
 }
 
@@ -566,11 +618,12 @@ func (s *Service) allowPaidAfterFree(ctx context.Context, callbackID string, cal
 	if err != nil {
 		return err
 	}
-	clearedCount := 0
+	clearedCount, failedCount := 0, 0
 	var firstErr error
 	for _, entry := range entries {
 		cleared, aErr := s.allowPaidForAuth(ctx, callbackID, call, entry.AuthIndex, model, cfg)
 		if aErr != nil {
+			failedCount++
 			if firstErr == nil {
 				firstErr = aErr
 			}
@@ -580,10 +633,13 @@ func (s *Service) allowPaidAfterFree(ctx context.Context, callbackID string, cal
 			clearedCount++
 		}
 	}
-	if clearedCount == 0 {
-		if firstErr != nil {
+	if firstErr != nil {
+		if clearedCount == 0 {
 			return firstErr
 		}
+		return failure("allow_paid_incomplete", fmt.Sprintf("charges were allowed for %d account(s), but %d failed, so the model can stay blocked: %v", clearedCount, failedCount, firstErr), 502)
+	}
+	if clearedCount == 0 {
 		return failure("invalid_request", "model is not blocked by the free model guard", 400)
 	}
 	return nil
@@ -597,8 +653,7 @@ func (s *Service) allowPaidForAuth(ctx context.Context, callbackID string, call 
 	if err != nil {
 		return false, err
 	}
-	if rec.Stored.ModelDiscoveryFailure != "" ||
-		!validModelSnapshot(rec.Stored.ModelSnapshot, rec.Auth.ID, rec.Site.id) ||
+	if !validModelSnapshot(rec.Stored.ModelSnapshot, rec.Auth.ID, rec.Site.id) ||
 		rec.Stored.ModelSnapshot.FreeHistory == nil {
 		return false, nil
 	}
@@ -621,7 +676,7 @@ func (s *Service) allowPaidForAuth(ctx context.Context, callbackID string, call 
 	if aErr != nil {
 		return false, aErr
 	}
-	if saveErr := hostAuthSaveCredential(call, rec, nextAuth); saveErr != nil {
+	if _, saveErr := hostAuthSaveCredential(call, rec, nextAuth); saveErr != nil {
 		emitHostLog(call, callbackID, "warn", "WorkBuddy failed to persist free model guard state", map[string]any{
 			"auth_index": rec.AuthIndex,
 			"error":      saveErr.Error(),

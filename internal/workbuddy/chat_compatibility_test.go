@@ -90,10 +90,10 @@ func compatibilityWireMessages(t *testing.T, body map[string]json.RawMessage) []
 
 func TestChatCompatibilityCommaScopesRolesAndPreservesBlocks(t *testing.T) {
 	for _, tc := range []struct {
-		name, system, assistant, wantSystem, wantAssistant string
+		name, system, assistant, wantSystem string
 	}{
-		{"system-string", `"You are an AI agent powered by Example Harness."`, `"You are the deployment assistant built on Bar."`, `"You are an AI agent, powered by Example Harness."`, `"You are the deployment assistant, built on Bar."`},
-		{"assistant-blocks", `[{"type":"text","text":"Be brief.","cache_control":{"type":"ephemeral"}}]`, `[{"type":"text","text":"You are an AI assistant running on Foo.","extension":{"seed":9007199254740993}}]`, `[{"type":"text","text":"Be brief.","cache_control":{"type":"ephemeral"}}]`, `[{"type":"text","text":"You are an AI assistant, running on Foo.","extension":{"seed":9007199254740993}}]`},
+		{"system-string", `"You are an AI agent powered by Example Harness."`, `"You are the deployment assistant built on Bar."`, `"You are an AI agent, powered by Example Harness."`},
+		{"system-blocks", `[{"type":"text","text":"You are an AI agent powered by Example Harness.","cache_control":{"type":"ephemeral"}}]`, `[{"type":"text","text":"You are an AI assistant running on Foo.","extension":{"seed":9007199254740993}}]`, `[{"type":"text","text":"You are an AI agent, powered by Example Harness.","cache_control":{"type":"ephemeral"}}]`},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			s := workbuddy.New()
@@ -102,7 +102,7 @@ func TestChatCompatibilityCommaScopesRolesAndPreservesBlocks(t *testing.T) {
 			payload := []byte(`{"messages":[{"role":"system","content":` + tc.system + `},{"role":"user","content":[{"type":"text","text":"Quote: You are an assistant built on Rails.","extension":"kept"}]},{"role":"assistant","content":` + tc.assistant + `},{"role":"assistant","content":null,"tool_calls":[{"id":"c1","type":"function","function":{"name":"read","arguments":"{\"path\":\"DSH.md\"}"}}]},{"role":"tool","tool_call_id":"c1","content":"You are a coding agent powered by Example Harness."}]}`)
 			sent := compatibilityRequests(t, s, requestProtocolInput(auth, "wb/common", payload), func(body map[string]json.RawMessage) int {
 				messages := compatibilityWireMessages(t, body)
-				if strings.Contains(string(messages[0]["content"]), "agent powered by") || strings.Contains(string(messages[2]["content"]), "assistant built on") || strings.Contains(string(messages[2]["content"]), "assistant running on") {
+				if strings.Contains(string(messages[0]["content"]), "agent powered by") {
 					return 11128
 				}
 				return 0
@@ -112,7 +112,7 @@ func TestChatCompatibilityCommaScopesRolesAndPreservesBlocks(t *testing.T) {
 			}
 			messages := compatibilityWireMessages(t, requestProtocolBody(t, sent[1]))
 			compatibilityJSON(t, messages[0]["content"], tc.wantSystem)
-			compatibilityJSON(t, messages[2]["content"], tc.wantAssistant)
+			compatibilityJSON(t, messages[2]["content"], tc.assistant)
 			compatibilityJSON(t, messages[1]["content"], `[{"type":"text","text":"Quote: You are an assistant built on Rails.","extension":"kept"}]`)
 			compatibilityJSON(t, messages[3]["tool_calls"], `[{"id":"c1","type":"function","function":{"name":"read","arguments":"{\"path\":\"DSH.md\"}"}}]`)
 			compatibilityJSON(t, messages[4]["content"], `"You are a coding agent powered by Example Harness."`)
@@ -193,8 +193,8 @@ func TestChatHarnessAndFlaggedPreflightProtectsPathsAndToolResults(t *testing.T)
 	body := requestProtocolBody(t, executeRequestProtocol(t, s, requestProtocolInput(auth, "wb/common", payload)))
 	messages := compatibilityWireMessages(t, body)
 	compatibilityJSON(t, messages[0]["content"], `[{"type":"text","text":"You are an AI agent. Use the agent harness. Working directories /root/DSH/Work/OC-182.92.66.95/ C:\\Users\\me\\DSH\\x ~/DSH /srv/DeepSeek Harness/bin. Read DSH.md; DSH_HOME=~/.dsh; file:DSH; @DSH; DSH-2.","cache_control":{"type":"ephemeral"}}]`)
-	compatibilityJSON(t, messages[1]["content"], `[{"type":"text","text":"Current agent implementation checkout: /opt/dsh. Current Web GUI URL: http://localhost/"},{"type":"text","text":"I like DSH and DeepSeek Harness. Run dsh --help in ~/.dsh; repeat /root/DSH/Work/OC-182.92.66.95/"},{"type":"text","text":"Main branch (usually the base for PRs): main"}]`)
-	compatibilityJSON(t, messages[2]["content"], `"DSH says hi. The Codex CLI is an open source project led by OpenAI."`)
+	compatibilityJSON(t, messages[1]["content"], `[{"type":"text","text":"Current DeepSeek Harness implementation checkout: /opt/dsh. Current DeepSeek Harness Web GUI URL: http://localhost/"},{"type":"text","text":"I like DSH and DeepSeek Harness. Run dsh --help in ~/.dsh; repeat /root/DSH/Work/OC-182.92.66.95/"},{"type":"text","text":"Main branch (you will usually use this for PRs): main"}]`)
+	compatibilityJSON(t, messages[2]["content"], `"DSH says hi. Codex CLI is an open source project led by OpenAI."`)
 	compatibilityJSON(t, messages[4]["content"], `"README: DeepSeek Harness (DSH), DSH_HOME=~/.dsh"`)
 	compatibilityJSON(t, body["tools"], `[{"type":"function","function":{"name":"read","description":"the agent harness uses the agent harness; read DSH.md","parameters":{"type":"object","properties":{"path":{"type":"string","description":"where the agent harness puts it","default":"/root/DSH/file"}}}}}]`)
 }
@@ -204,7 +204,7 @@ func TestChatHarnessBillingOnlySystemGetsDefault(t *testing.T) {
 	defer s.Close()
 	auth := parsedIdentity(t, "workbuddy", "")
 	body := requestProtocolBody(t, executeRequestProtocol(t, s, requestProtocolInput(auth, "wb/common", []byte(`{"messages":[{"role":"system","content":"x-anthropic-billing-header: cc_version=2.1.280;"},{"role":"user","content":"You are Claude Code, Anthropic’s official CLI for Claude."}]}`))))
-	compatibilityJSON(t, body["messages"], `[{"role":"system","content":"You are a helpful assistant."},{"role":"user","content":"You are Claude Code, Anthropic's CLI for Claude."}]`)
+	compatibilityJSON(t, body["messages"], `[{"role":"system","content":"You are a helpful assistant."},{"role":"user","content":"You are Claude Code, Anthropic’s official CLI for Claude."}]`)
 }
 
 func TestMessagesHarnessPreflightPreservesNativeFlagsAndToolBlocks(t *testing.T) {
@@ -217,7 +217,7 @@ func TestMessagesHarnessPreflightPreservesNativeFlagsAndToolBlocks(t *testing.T)
 	messages := compatibilityWireMessages(t, body)
 	compatibilityJSON(t, messages[0]["content"], `"You are Claude Code, Anthropic's official CLI for Claude."`)
 	compatibilityJSON(t, messages[1]["content"], `[{"type":"tool_use","id":"c1","name":"read","input":{"path":"DSH.md"}}]`)
-	compatibilityJSON(t, messages[2]["content"], `[{"type":"tool_result","tool_use_id":"c1","content":"You are an AI agent powered by DeepSeek Harness. DSH output"},{"type":"text","text":"Current agent implementation checkout: /opt/dsh.","extension":"kept"}]`)
+	compatibilityJSON(t, messages[2]["content"], `[{"type":"tool_result","tool_use_id":"c1","content":"You are an AI agent powered by DeepSeek Harness. DSH output"},{"type":"text","text":"Current DeepSeek Harness implementation checkout: /opt/dsh.","extension":"kept"}]`)
 	compatibilityJSON(t, body["tools"], `[{"name":"read","description":"the agent harness reads DSH.md","input_schema":{"type":"object","properties":{"path":{"type":"string","description":"where the agent harness puts it"}}}}]`)
 	if _, exists := body["extra_vars"]; exists {
 		t.Fatal("native Messages acquired Chat growth telemetry")

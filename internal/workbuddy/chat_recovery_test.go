@@ -368,19 +368,13 @@ func TestChatRecoveryAfterToolsPolicyIsScopedToAccountModelAndApplicableHistory(
 	}
 }
 
-func TestChatRecoveryAssistantOnlyCommaDoesNotBecomeSystemPolicy(t *testing.T) {
+func TestChatRecoveryNeverRewordsAssistantHistory(t *testing.T) {
 	s := workbuddy.New()
 	defer s.Close()
-	auth := parsedIdentity(t, "workbuddy", "")
-	const original = `[{"role":"system","content":"Be brief."},{"role":"user","content":"hello"},{"role":"assistant","content":"You are an AI assistant running on Example."},{"role":"user","content":"next"}]`
-	const corrected = `[{"role":"system","content":"Be brief."},{"role":"user","content":"hello"},{"role":"assistant","content":"You are an AI assistant, running on Example."},{"role":"user","content":"next"}]`
-	trained := newChatRecoveryHost(t, 11128, 200)
-	if err := trained.execute(s, recoveryInput(auth, "wb/common", original), original, corrected); err != nil {
-		t.Fatal(err)
-	}
-	pristine := newChatRecoveryHost(t, 200)
-	if err := pristine.execute(s, recoveryInput(auth, "wb/common", original), original); err != nil {
-		t.Fatal(err)
+	const original = `[{"role":"system","content":"You are a helpful assistant."},{"role":"user","content":"hello"},{"role":"assistant","content":"You are an AI assistant running on Example."},{"role":"user","content":"next"}]`
+	refused := newChatRecoveryHost(t, 11128)
+	if err := refused.execute(s, recoveryInput(parsedIdentity(t, "workbuddy", ""), "wb/common", original), original); err == nil {
+		t.Fatal("upstream refusal became success")
 	}
 }
 

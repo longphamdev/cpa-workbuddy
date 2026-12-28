@@ -82,7 +82,7 @@ func TestPublicRegistrationAndLifecycle(t *testing.T) {
 	if err := json.Unmarshal(identifier["result"], &portals); err != nil {
 		t.Fatal(err)
 	}
-	if string(identifier["ok"]) != "true" || portals.Identifier != "workbuddy" || len(portals.Identifiers) != 2 || portals.Identifiers[0] != "workbuddy" || portals.Identifiers[1] != "workbuddy-ai" || len(portals.Credentials) != 1 || portals.Credentials[0] != "workbuddy" || len(portals.Entries) != 2 || portals.Entries[0].Identifier != "workbuddy" || portals.Entries[0].Name != "WorkBuddy国内" || portals.Entries[1].Identifier != "workbuddy-ai" || portals.Entries[1].Name != "WorkBuddy国际" {
+	if string(identifier["ok"]) != "true" || portals.Identifier != "workbuddy" || len(portals.Identifiers) != 2 || portals.Identifiers[0] != "workbuddy" || portals.Identifiers[1] != "workbuddy-ai" || len(portals.Credentials) != 1 || portals.Credentials[0] != "workbuddy" || len(portals.Entries) != 2 || portals.Entries[0].Identifier != "workbuddy" || portals.Entries[0].Name != "WorkBuddy China" || portals.Entries[1].Identifier != "workbuddy-ai" || portals.Entries[1].Name != "WorkBuddy International" {
 		t.Fatalf("unexpected auth entries: %s", identifier)
 	}
 	if string(call("executor.identifier", `{}`)["result"]) != `{"identifier":"workbuddy"}` {

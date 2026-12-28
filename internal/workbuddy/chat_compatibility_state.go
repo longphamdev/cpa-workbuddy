@@ -82,12 +82,12 @@ func (prepared *preparedChat) applyStrategy(strategy chatStrategy) error {
 		prepared.strategy.system = changed
 	}
 	if strategy.comma {
-		changed, system, err := commaChatBody(prepared.body)
+		changed, err := commaChatBody(prepared.body)
 		if err != nil {
 			return err
 		}
 		prepared.tried.comma = changed
-		prepared.strategy.comma = system
+		prepared.strategy.comma = changed
 	}
 	if strategy.afterTools {
 		changed, err := replyChatAfterTools(prepared.body)
@@ -106,9 +106,9 @@ func (prepared *preparedChat) correct(refused, afterTools bool) (bool, error) {
 	}
 	if refused && !prepared.tried.comma {
 		prepared.tried.comma = true
-		changed, system, err := commaChatBody(prepared.body)
+		changed, err := commaChatBody(prepared.body)
 		if err != nil || changed {
-			prepared.strategy.comma = system
+			prepared.strategy.comma = changed
 			return changed, err
 		}
 	}

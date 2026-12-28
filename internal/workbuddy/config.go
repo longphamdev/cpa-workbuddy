@@ -105,7 +105,7 @@ func ConfigFields() []ConfigField {
 			Name:        "auto_checkin_time",
 			Type:        "string",
 			Default:     DefaultAutoCheckinTime,
-			Description: "Daily anchor (HH:MM host local time); accounts run at staggered random times within +/-3h",
+			Description: "Daily anchor (HH:MM host local time); accounts run at staggered random times within +/-3h, kept inside one WorkBuddy day (UTC+8)",
 		},
 		{
 			Name:        "min_credit_threshold",
@@ -182,6 +182,8 @@ func (s *Service) ConfigPath() string {
 // SetConfigPath updates the standalone JSON config file path and loads it if present.
 func (s *Service) SetConfigPath(path string) error {
 	trimmed := strings.TrimSpace(path)
+	s.cfgFileMu.Lock()
+	defer s.cfgFileMu.Unlock()
 	s.cfgMu.Lock()
 	s.configPath = trimmed
 	s.cfgMu.Unlock()
@@ -212,6 +214,8 @@ func (s *Service) Reconfigure(configYAML []byte) error {
 	if err != nil {
 		return err
 	}
+	s.cfgFileMu.Lock()
+	defer s.cfgFileMu.Unlock()
 	path := s.ConfigPath()
 	if path != "" {
 		if loaded, ok, loadErr := loadConfigFromFile(path); loadErr != nil {
@@ -230,6 +234,21 @@ func (s *Service) Reconfigure(configYAML []byte) error {
 // UpdateConfig validates, persists to the standalone JSON config file,
 // applies new plugin configuration, and wakes the scheduler.
 func (s *Service) UpdateConfig(cfg PluginConfig) error {
+	return s.editConfig(func(current *PluginConfig) error {
+		*current = cfg
+		return nil
+	})
+}
+
+// editConfig changes the active settings, saves them and applies them as one
+// step, so an overlapping load or save cannot undo it.
+func (s *Service) editConfig(edit func(*PluginConfig) error) error {
+	s.cfgFileMu.Lock()
+	defer s.cfgFileMu.Unlock()
+	cfg := s.Config()
+	if err := edit(&cfg); err != nil {
+		return err
+	}
 	normalized, err := normalizeConfig(cfg)
 	if err != nil {
 		return err
@@ -255,11 +274,13 @@ func loadConfigFromFile(path string) (PluginConfig, bool, error) {
 		}
 		return PluginConfig{}, false, err
 	}
+	// An empty file holds no settings, so the host's configuration applies.
+	if trimmed := bytes.TrimSpace(raw); len(trimmed) == 0 || bytes.Equal(trimmed, []byte("null")) {
+		return PluginConfig{}, false, nil
+	}
 	cfg := DefaultPluginConfig()
-	if len(bytes.TrimSpace(raw)) > 0 {
-		if err := json.Unmarshal(raw, &cfg); err != nil {
-			return PluginConfig{}, false, err
-		}
+	if err := json.Unmarshal(raw, &cfg); err != nil {
+		return PluginConfig{}, false, err
 	}
 	normalized, err := normalizeConfig(cfg)
 	if err != nil {

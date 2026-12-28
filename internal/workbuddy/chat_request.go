@@ -36,7 +36,7 @@ type preparedChat struct {
 	request       hostRequest
 	model         string
 	upstreamModel string
-	toolNames     map[string]string
+	toolNames     toolNames
 	messages      bool
 	body          map[string]json.RawMessage
 	key           chatStrategyKey
@@ -57,6 +57,13 @@ type chatMessage struct {
 	images     []string
 	toolUse    bool
 	toolResult bool
+}
+
+func (req executorRequest) sourceFormat() string {
+	if req.SourceFormat != "" {
+		return req.SourceFormat
+	}
+	return req.Format
 }
 
 func (s *Service) prepareChat(req executorRequest, call func(string, []byte) ([]byte, error)) (preparedChat, error) {
@@ -89,7 +96,7 @@ func (s *Service) prepareChat(req executorRequest, call func(string, []byte) ([]
 	if err := s.enforceFreeModelGuard(stored, req.AuthID, chosen, req.Model, requestedModel, model, capabilities, call); err != nil {
 		return preparedChat{}, err
 	}
-	translation, payload, err := translateChatRequest(req, format, model, capabilities)
+	translation, payload, translatedNames, err := translateChatRequest(req, format, model, capabilities)
 	if err != nil {
 		return preparedChat{}, err
 	}
@@ -104,11 +111,16 @@ func (s *Service) prepareChat(req executorRequest, call func(string, []byte) ([]
 	if native {
 		prepared, err := prepareMessages(req, stored, chosen, model, headers, body)
 		prepared.translation = translation
+		prepared.toolNames = translatedNames
 		prepared.upstreamModel = model
 		prepared.catalog = capabilities
 		return prepared, err
 	}
-	if nonemptyChatValue(body["thinking"]) {
+	if req.sourceFormat() == "openai" {
+		if err := consumeOpenAIThinking(body, capabilities); err != nil {
+			return preparedChat{}, err
+		}
+	} else if nonemptyChatValue(body["thinking"]) {
 		return preparedChat{}, failure("unsupported_feature", "Chat thinking controls must use reasoning effort", 400)
 	}
 	for _, field := range []string{"generate", "image", "image_generation", "audio"} {
@@ -216,7 +228,7 @@ func (s *Service) resolveChatModel(chosen site, rawModel string) (string, bool) 
 		}
 		return trimmed, true
 	}
-	if !s.modelPrefixEnabled(chosen.id) && catalogID(rawModel) {
+	if catalogID(rawModel) && !strings.HasPrefix(rawModel, "wb/") && !strings.HasPrefix(rawModel, "wb-ai/") {
 		return rawModel, true
 	}
 	return "", false
@@ -240,6 +252,9 @@ func readChatMessages(raw json.RawMessage, allowImages bool) ([]chatMessage, err
 		var role string
 		if json.Unmarshal(fields["role"], &role) != nil {
 			return nil, failure("invalid_request", "chat message role is required", 400)
+		}
+		if err := normalizeOpenAIMessage(fields); err != nil {
+			return nil, err
 		}
 		if role == "function" || nonemptyChatValue(fields["function_call"]) || nonemptyChatValue(fields["audio"]) {
 			return nil, failure("unsupported_feature", "legacy function calls and audio are not supported by text chat execution", 400)

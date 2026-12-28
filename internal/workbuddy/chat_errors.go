@@ -154,10 +154,16 @@ func chatHTTPFailure(status int, headers map[string][]string, body []byte) *Erro
 		code, message, status, matched = "client_version_rejected", "WorkBuddy rejected the client version", http.StatusBadGateway, "10085"
 	case upstream.has("11140") || strings.Contains(text, "account has been restricted due to unusual activity") || strings.Contains(text, "账号存在异常行为") || strings.Contains(text, "帳號存在異常行為"):
 		code, message, matched = "account_restricted", "WorkBuddy restricted this account; account review is required", "11140"
+		if status == http.StatusBadRequest {
+			status = http.StatusForbidden
+		}
 	case upstream.has("14018") || strings.Contains(text, "credits exhausted") || strings.Contains(text, "额度已用尽"):
 		// Credit packages are account-wide, so the refusal applies to every
 		// model on the credential until balance or subscription is restored.
+		// CPA reads 400 as the request's own fault and stops there; 429 moves
+		// on to another account whether or not the host honors the scope.
 		code, message, matched = "credit_package_exhausted", "WorkBuddy requires an active credit package with available balance", "14018"
+		status = http.StatusTooManyRequests
 		credentialScoped = true
 	case upstream.has("11159") || messagesSignatureRejected(body):
 		code, message, matched = "thinking_signature_rejected", "WorkBuddy rejected a Messages thinking signature", "11159"
@@ -172,6 +178,9 @@ func chatHTTPFailure(status int, headers map[string][]string, body []byte) *Erro
 		// deadline, so CPA cools only this model until the account's usage
 		// window reopens and the client learns the real retry time.
 		code, message, matched = "transient_rate_limit", "WorkBuddy usage frequency limit exceeded", "6004"
+		if status == http.StatusBadRequest {
+			status = http.StatusTooManyRequests
+		}
 		if deadline := upstream.resetDeadline(); retryAfterUntil(deadline, now) != "" {
 			message += "; usage resets at " + deadline.UTC().Format(time.RFC3339)
 		}
@@ -179,6 +188,9 @@ func chatHTTPFailure(status int, headers map[string][]string, body []byte) *Erro
 		// Capacity saturation is model-scoped and carries no deadline; CPA's
 		// default transient cooldown applies and other models stay selectable.
 		code, message, matched = "transient_rate_limit", "WorkBuddy model capacity is saturated; retry later or switch models", "14003"
+		if status == http.StatusBadRequest {
+			status = http.StatusTooManyRequests
+		}
 	case status == http.StatusForbidden:
 		code, message = "model_permission_denied", "WorkBuddy denied access to this model"
 	case status == http.StatusTooManyRequests:
@@ -220,6 +232,45 @@ func chatHTTPFailure(status int, headers map[string][]string, body []byte) *Erro
 		CredentialScoped: credentialScoped,
 		modelResetAt:     modelResetAt,
 	}
+}
+
+// chatStreamFailure classifies an error event received inside a 200 response,
+// which has no HTTP status of its own. Unrecognized errors keep message.
+func chatStreamFailure(body []byte, message string) *Error {
+	detail := chatHTTPFailure(http.StatusBadRequest, nil, body)
+	if detail.Code != "upstream_http_failed" {
+		return detail
+	}
+	upstream := readUpstreamFailure(body)
+	switch {
+	case upstream.has("429") || upstream.has("rate_limit_error") || upstream.has("rate_limit_exceeded"):
+		return chatHTTPFailure(http.StatusTooManyRequests, nil, body)
+	case upstream.has("401") || upstream.has("authentication_error"):
+		return chatHTTPFailure(http.StatusUnauthorized, nil, body)
+	case upstream.has("403") || upstream.has("permission_error"):
+		return chatHTTPFailure(http.StatusForbidden, nil, body)
+	}
+	if detail.UpstreamCode != "" {
+		message += " (upstream code " + detail.UpstreamCode + ")"
+	}
+	return &Error{Code: "upstream_stream_error", Message: message, HTTPStatus: http.StatusBadGateway, UpstreamCode: detail.UpstreamCode}
+}
+
+// RetryAfterSeconds converts the retry hint to whole seconds for host callbacks.
+func (e *Error) RetryAfterSeconds() (int64, bool) {
+	if seconds, err := strconv.ParseInt(e.RetryAfter, 10, 64); err == nil && seconds >= 0 {
+		return seconds, true
+	}
+	deadline, err := http.ParseTime(e.RetryAfter)
+	if err != nil {
+		return 0, false
+	}
+	delay := max(time.Until(deadline), 0)
+	seconds := int64(delay / time.Second)
+	if delay%time.Second != 0 {
+		seconds++
+	}
+	return seconds, true
 }
 
 func safeRetryAfter(value string) string {

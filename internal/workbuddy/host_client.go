@@ -4,14 +4,27 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
-	"maps"
+	"errors"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 )
 
 const billingRefreshLead = 5 * time.Minute
+
+var errHostSaveIdentityMismatch = failure("host_save_identity_mismatch", "host credential belongs to a different WorkBuddy account; nothing was saved", 409)
+
+func isHostSaveIdentityMismatch(err error) bool {
+	detail, ok := errors.AsType[*Error](err)
+	return ok && detail.Code == "host_save_identity_mismatch"
+}
+
+func sameCredentialAccount(a, b credential) bool {
+	return a.Site == b.Site && a.UID == b.UID && a.EnterpriseID == b.EnterpriseID
+}
 
 type hostAuthEntry struct {
 	ID            string `json:"id,omitempty"`
@@ -193,14 +206,26 @@ func parseHostAuthRecord(authIndex, name, path string, rawJSON []byte) (hostAuth
 	}, nil
 }
 
+func validHostSaveName(name string) bool {
+	name = strings.TrimSpace(name)
+	return name != "" && filepath.Base(name) == name && !strings.ContainsAny(name, `/\`) && filepath.IsLocal(name)
+}
+
 func hostAuthSaveNewCredential(call func(string, []byte) ([]byte, error), auth AuthData) error {
-	if call == nil || strings.TrimSpace(auth.FileName) == "" {
+	if call == nil {
 		return failure("host_unavailable", "host auth callback is unavailable", 503)
+	}
+	name := strings.TrimSpace(auth.FileName)
+	if name == "" {
+		return failure("host_save_failed", "credential is missing the host file name", 502)
+	}
+	if !validHostSaveName(name) {
+		return failure("host_save_failed", "credential file name must not contain a directory", 400)
 	}
 	saveReq, err := json.Marshal(struct {
 		Name string          `json:"name"`
 		JSON json.RawMessage `json:"json"`
-	}{Name: filepath.Base(auth.FileName), JSON: auth.StorageJSON})
+	}{Name: name, JSON: auth.StorageJSON})
 	if err != nil {
 		return err
 	}
@@ -224,38 +249,118 @@ func hostAuthSaveNewCredential(call func(string, []byte) ([]byte, error), auth A
 	return nil
 }
 
-func hostAuthSaveCredential(call func(string, []byte) ([]byte, error), rec hostAuthRecord, nextAuth AuthData) error {
-	if call == nil || strings.TrimSpace(rec.FileName) == "" {
-		return nil
+func hostAuthSaveCredential(call func(string, []byte) ([]byte, error), rec hostAuthRecord, nextAuth AuthData) (bool, error) {
+	if call == nil {
+		return false, failure("host_unavailable", "host auth callback is unavailable", 503)
+	}
+	target, _, handled, err := credentialFromJSON(nextAuth.StorageJSON)
+	if err != nil {
+		return false, err
+	}
+	if !handled {
+		return false, failure("invalid_credentials", "unsupported WorkBuddy browser credentials", 400)
+	}
+	name := strings.TrimSpace(rec.FileName)
+	freshRaw := rec.RawJSON
+	if rec.AuthIndex != "" {
+		fresh, err := hostAuthGet(call, rec.AuthIndex)
+		if err != nil {
+			return false, err
+		}
+		if !sameCredentialAccount(fresh.Stored, target) {
+			return false, errHostSaveIdentityMismatch
+		}
+		if strings.TrimSpace(fresh.FileName) != "" {
+			name = strings.TrimSpace(fresh.FileName)
+		}
+		if len(bytes.TrimSpace(fresh.RawJSON)) > 0 {
+			freshRaw = fresh.RawJSON
+		}
+	} else if name != "" {
+		entries, listErr := hostAuthList(call)
+		if listErr != nil {
+			return false, listErr
+		}
+		for _, entry := range entries {
+			if strings.TrimSpace(entry.Name) != name || strings.TrimSpace(entry.AuthIndex) == "" {
+				continue
+			}
+			fresh, getErr := hostAuthGet(call, entry.AuthIndex)
+			if getErr != nil {
+				return false, getErr
+			}
+			if !sameCredentialAccount(fresh.Stored, target) {
+				return false, errHostSaveIdentityMismatch
+			}
+			if len(bytes.TrimSpace(fresh.RawJSON)) > 0 {
+				freshRaw = fresh.RawJSON
+			}
+			break
+		}
+	}
+	if name == "" {
+		return false, failure("host_save_failed", "credential is missing the host file name", 502)
+	}
+	if !validHostSaveName(name) {
+		return false, failure("host_save_failed", "credential file name must not contain a directory", 400)
 	}
 	baseMap := make(map[string]any)
+	if len(bytes.TrimSpace(freshRaw)) > 0 {
+		if err := json.Unmarshal(freshRaw, &baseMap); err != nil {
+			return false, err
+		}
+	}
+	var oldMap map[string]any
 	if len(bytes.TrimSpace(rec.RawJSON)) > 0 {
-		if err := json.Unmarshal(rec.RawJSON, &baseMap); err != nil {
-			return err
+		if err := json.Unmarshal(rec.RawJSON, &oldMap); err != nil {
+			return false, err
 		}
 	}
 	var updatedMap map[string]any
 	if err := json.Unmarshal(nextAuth.StorageJSON, &updatedMap); err != nil {
-		return err
+		return false, err
 	}
-	maps.Copy(baseMap, updatedMap)
+	// Only write fields that differ from the record this operation started
+	// from. Re-read above so unrelated host/user changes survive.
+	tokenConflict := false
+	for _, key := range []string{"access_token", "refresh_token"} {
+		if oldMap != nil && !reflect.DeepEqual(oldMap[key], baseMap[key]) {
+			tokenConflict = true
+		}
+	}
+	for key, value := range updatedMap {
+		if oldMap != nil && reflect.DeepEqual(oldMap[key], value) {
+			continue
+		}
+		if tokenConflict && isCredentialTokenField(key) {
+			continue
+		}
+		baseMap[key] = value
+	}
+	tokensStored := true
+	for key, value := range updatedMap {
+		if isCredentialTokenField(key) && !reflect.DeepEqual(baseMap[key], value) {
+			tokensStored = false
+			break
+		}
+	}
 	mergedRaw, err := json.Marshal(baseMap)
 	if err != nil {
-		return err
+		return false, err
 	}
 	saveReq, err := json.Marshal(struct {
 		Name string          `json:"name"`
 		JSON json.RawMessage `json:"json"`
 	}{
-		Name: filepath.Base(rec.FileName),
+		Name: name,
 		JSON: mergedRaw,
 	})
 	if err != nil {
-		return err
+		return false, err
 	}
 	reply, err := call("host.auth.save", saveReq)
 	if err != nil {
-		return err
+		return false, err
 	}
 	var envelope struct {
 		OK    bool `json:"ok"`
@@ -268,23 +373,48 @@ func hostAuthSaveCredential(call func(string, []byte) ([]byte, error), rec hostA
 		if envelope.Error != nil && strings.TrimSpace(envelope.Error.Message) != "" {
 			msg = envelope.Error.Message
 		}
-		return failure("host_save_failed", msg, 502)
+		return false, failure("host_save_failed", msg, 502)
 	}
-	return nil
+	return tokensStored, nil
+}
+
+func isCredentialTokenField(key string) bool {
+	switch key {
+	case "access_token", "refresh_token", "domain", "token_type", "expires_at", "refresh_expires_at", "credential_generation":
+		return true
+	}
+	return false
 }
 
 func (s *Service) resolveAuthRecord(ctx context.Context, callbackID string, call func(string, []byte) ([]byte, error), authIndex string, inlineStorage []byte) (hostAuthRecord, error) {
-	if len(bytes.TrimSpace(inlineStorage)) > 0 {
-		rec, err := parseHostAuthRecord(authIndex, "", "", inlineStorage)
-		if err == nil {
+	if strings.TrimSpace(authIndex) != "" {
+		rec, hostErr := hostAuthGet(call, authIndex)
+		if hostErr == nil {
 			return s.ensureFreshCredential(ctx, callbackID, call, rec)
 		}
+		if len(bytes.TrimSpace(inlineStorage)) > 0 {
+			rec, err := parseHostAuthRecord(authIndex, "", "", inlineStorage)
+			if err == nil {
+				// The caller supplied credential data but the host lookup failed.
+				// We do not know which host file owns auth_index, so use the data
+				// for this operation while disabling all write-back.
+				rec.FileName = ""
+				rec.Path = ""
+				rec.Stored.FileName = ""
+				rec.Auth.FileName = ""
+				return s.ensureFreshCredential(ctx, callbackID, call, rec)
+			}
+		}
+		return hostAuthRecord{}, hostErr
 	}
-	rec, err := hostAuthGet(call, authIndex)
-	if err != nil {
-		return hostAuthRecord{}, err
+	if len(bytes.TrimSpace(inlineStorage)) > 0 {
+		rec, err := parseHostAuthRecord("", "", "", inlineStorage)
+		if err != nil {
+			return hostAuthRecord{}, err
+		}
+		return s.ensureFreshCredential(ctx, callbackID, call, rec)
 	}
-	return s.ensureFreshCredential(ctx, callbackID, call, rec)
+	return hostAuthRecord{}, failure("not_found", "credential is missing auth_index and storage_json", 400)
 }
 
 func (s *Service) ensureFreshCredential(ctx context.Context, callbackID string, call func(string, []byte) ([]byte, error), rec hostAuthRecord) (hostAuthRecord, error) {
@@ -307,7 +437,7 @@ func (s *Service) ensureFreshCredential(ctx context.Context, callbackID string, 
 }
 
 func (s *Service) refreshAndSaveRecord(ctx context.Context, callbackID string, call func(string, []byte) ([]byte, error), rec hostAuthRecord) (hostAuthRecord, error) {
-	nextAuth, err := s.renew(ctx, rec.Auth, callbackID, call)
+	nextAuth, err := s.renewForSave(ctx, rec.Auth, callbackID, call)
 	if err != nil {
 		return hostAuthRecord{}, err
 	}
@@ -315,16 +445,185 @@ func (s *Service) refreshAndSaveRecord(ctx context.Context, callbackID string, c
 	if err != nil {
 		return hostAuthRecord{}, err
 	}
-	if err := hostAuthSaveCredential(call, rec, nextAuth); err != nil {
+	s.saveRefreshedCredential(call, callbackID, rec, nextAuth, nextStored)
+	rec.Auth = nextAuth
+	rec.Stored = nextStored
+	return rec, nil
+}
+
+type pendingCredentialSave struct {
+	key      string
+	rec      hostAuthRecord
+	nextAuth AuthData
+	next     credential
+	call     func(string, []byte) ([]byte, error)
+}
+
+func (s *Service) saveRefreshedCredential(call func(string, []byte) ([]byte, error), callbackID string, rec hostAuthRecord, nextAuth AuthData, nextStored credential) {
+	key := strings.TrimSpace(rec.Auth.ID)
+	if key == "" {
+		key = strings.TrimSpace(rec.AuthIndex)
+	}
+	finishSaved := func(tokensStored bool) {
+		if tokensStored && strings.TrimSpace(rec.FileName) != "" {
+			s.markRotationSaved(rec.Auth.ID, nextStored)
+		}
+		s.clearPendingCredentialSave(key, nextStored)
+	}
+	tokensStored, err := hostAuthSaveCredential(call, rec, nextAuth)
+	if err == nil {
+		finishSaved(tokensStored)
+		return
+	}
+	if isHostSaveIdentityMismatch(err) {
+		s.clearPendingCredentialSave(key, nextStored)
 		emitHostLog(call, callbackID, "warn", "WorkBuddy failed to persist refreshed credential", map[string]any{
 			"auth_index": rec.AuthIndex,
 			"auth_id":    rec.Auth.ID,
 			"error":      err.Error(),
 		})
+		return
 	}
-	rec.Auth = nextAuth
-	rec.Stored = nextStored
-	return rec, nil
+	if key != "" && validHostSaveName(rec.FileName) {
+		s.rememberPendingCredentialSave(key, rec, nextAuth, nextStored, call)
+	}
+	// Retry once immediately so a one-shot host save failure does not wait
+	// for another request or for shutdown to recover.
+	tokensStored, retryErr := hostAuthSaveCredential(call, rec, nextAuth)
+	if retryErr == nil {
+		finishSaved(tokensStored)
+		return
+	}
+	if isHostSaveIdentityMismatch(retryErr) {
+		s.clearPendingCredentialSave(key, nextStored)
+	}
+	emitHostLog(call, callbackID, "warn", "WorkBuddy failed to persist refreshed credential", map[string]any{
+		"auth_index": rec.AuthIndex,
+		"auth_id":    rec.Auth.ID,
+		"error":      retryErr.Error(),
+	})
+}
+
+func (s *Service) rememberPendingCredentialSave(key string, rec hostAuthRecord, nextAuth AuthData, next credential, call func(string, []byte) ([]byte, error)) {
+	s.pendingMu.Lock()
+	defer s.pendingMu.Unlock()
+	if s.pendingSaves == nil {
+		s.pendingSaves = make(map[string]pendingCredentialSave)
+	}
+	s.pendingSaves[key] = pendingCredentialSave{
+		key:      key,
+		rec:      rec,
+		nextAuth: nextAuth,
+		next:     next,
+		call:     call,
+	}
+}
+
+func (s *Service) clearPendingCredentialSave(key string, stored credential) {
+	s.pendingMu.Lock()
+	defer s.pendingMu.Unlock()
+	pending, ok := s.pendingSaves[key]
+	if !ok {
+		return
+	}
+	if pending.next.AccessToken == stored.AccessToken && pending.next.RefreshToken == stored.RefreshToken {
+		delete(s.pendingSaves, key)
+	}
+}
+
+// saveFlushGate rejects new host callbacks once the close deadline passes and
+// tracks callbacks that already started. Checking the gate and incrementing the
+// active count happen under the same lock, so Close cannot return while a
+// callback that passed the check is still about to enter the host.
+type saveFlushGate struct {
+	mu     sync.Mutex
+	cond   *sync.Cond
+	closed bool
+	active int
+}
+
+func newSaveFlushGate() *saveFlushGate {
+	gate := &saveFlushGate{}
+	gate.cond = sync.NewCond(&gate.mu)
+	return gate
+}
+
+func (g *saveFlushGate) wrap(call func(string, []byte) ([]byte, error)) func(string, []byte) ([]byte, error) {
+	return func(method string, raw []byte) ([]byte, error) {
+		g.mu.Lock()
+		if g.closed {
+			g.mu.Unlock()
+			return nil, failure("service_closed", "WorkBuddy host callback is closed", 503)
+		}
+		g.active++
+		g.mu.Unlock()
+		defer func() {
+			g.mu.Lock()
+			g.active--
+			if g.active == 0 {
+				g.cond.Broadcast()
+			}
+			g.mu.Unlock()
+		}()
+		return call(method, raw)
+	}
+}
+
+func (g *saveFlushGate) close() {
+	g.mu.Lock()
+	g.closed = true
+	g.mu.Unlock()
+}
+
+func (g *saveFlushGate) accepting() bool {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	return !g.closed
+}
+
+func (g *saveFlushGate) closeAndWait() {
+	g.mu.Lock()
+	g.closed = true
+	for g.active > 0 {
+		g.cond.Wait()
+	}
+	g.mu.Unlock()
+}
+
+func (s *Service) flushPendingCredentialSaves() {
+	s.pendingMu.Lock()
+	pending := make([]pendingCredentialSave, 0, len(s.pendingSaves))
+	for _, entry := range s.pendingSaves {
+		pending = append(pending, entry)
+	}
+	s.pendingMu.Unlock()
+	if len(pending) == 0 {
+		return
+	}
+	gate := newSaveFlushGate()
+	timer := time.AfterFunc(saveFlushTimeout, gate.close)
+	defer timer.Stop()
+	for _, entry := range pending {
+		if !gate.accepting() {
+			break
+		}
+		if entry.call == nil {
+			continue
+		}
+		done := make(chan error, 1)
+		gatedCall := gate.wrap(entry.call)
+		go func(entry pendingCredentialSave, gatedCall func(string, []byte) ([]byte, error)) {
+			_, err := hostAuthSaveCredential(gatedCall, entry.rec, entry.nextAuth)
+			done <- err
+		}(entry, gatedCall)
+		// Wait even after the deadline: an already-started host callback cannot
+		// be cancelled, and returning while it is still inside the host is unsafe.
+		err := <-done
+		if err == nil || isHostSaveIdentityMismatch(err) {
+			s.clearPendingCredentialSave(entry.key, entry.next)
+		}
+	}
+	gate.closeAndWait()
 }
 
 func emitHostLog(call func(string, []byte) ([]byte, error), callbackID, level, message string, fields map[string]any) {

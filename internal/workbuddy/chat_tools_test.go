@@ -67,7 +67,11 @@ func TestChatToolsCleanDefinitionsAndExplicitSelection(t *testing.T) {
 	if string(body["tools"]) != clean || string(body["tool_choice"]) != `"required"` || string(body["parallel_tool_calls"]) != "true" {
 		t.Fatalf("clean tools changed = %s", body["tools"])
 	}
-	for _, choice := range []string{`null`, `false`, `[]`, `{}`, `{"type":"unknown"}`, `{"type":"function"}`, `"missing"`} {
+	nullBody := requestProtocolBody(t, executeRequestProtocol(t, s, requestProtocolInput(auth, "wb-ai/glm-5.3", []byte(`{"messages":[{"role":"user","content":"hi"}],"tools":`+clean+`,"tool_choice":null}`))))
+	if _, exists := nullBody["tool_choice"]; exists {
+		t.Fatalf("null optional tool_choice was not omitted: %s", nullBody["tool_choice"])
+	}
+	for _, choice := range []string{`false`, `[]`, `{}`, `{"type":"unknown"}`, `{"type":"function"}`, `"missing"`} {
 		_, err := invoke(s, context.Background(), "executor.execute", requestProtocolInput(auth, "wb-ai/glm-5.3", []byte(`{"messages":[{"role":"user","content":"hi"}],"tools":`+clean+`,"tool_choice":`+choice+`}`)), func(string, []byte) ([]byte, error) {
 			t.Error("invalid selection reached HTTP")
 			return nil, errors.New("unexpected callback")

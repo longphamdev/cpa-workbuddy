@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"reflect"
 	"strings"
 	"testing"
@@ -37,6 +38,9 @@ func discover(t *testing.T, s *workbuddy.Service, auth workbuddy.AuthData, mode 
 		}
 		if method == "host.auth.get" {
 			return json.Marshal(map[string]any{"ok": true, "result": map[string]any{"json": json.RawMessage(auth.StorageJSON)}})
+		}
+		if method == "host.http.operation_open" {
+			return nil, errors.New("unsupported")
 		}
 		if method != "host.http.do" {
 			t.Fatalf("unexpected callback %s", method)
@@ -209,12 +213,14 @@ func TestModelDiscoveryCallbackFailureAndCancellation(t *testing.T) {
 				}
 				return nil, errors.New("private diagnostic failure")
 			})
-			detail, ok := errors.AsType[*workbuddy.Error](err)
-			want := "host_log_failed"
-			if mode == "cancel" {
-				want = "model_discovery_cancelled"
+			if mode == "log-failure" {
+				if err != nil || strings.Contains(fmt.Sprint(err), "private") {
+					t.Fatalf("log failure discarded discovery result: %v", err)
+				}
+				return
 			}
-			if !ok || detail.Code != want || strings.Contains(err.Error(), "private") {
+			detail, ok := errors.AsType[*workbuddy.Error](err)
+			if !ok || detail.Code != "model_discovery_cancelled" || strings.Contains(err.Error(), "private") {
 				t.Fatalf("callback terminal result = %v", err)
 			}
 		})

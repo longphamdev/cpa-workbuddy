@@ -250,6 +250,9 @@ var catalogRegionSuffixes = []string{
 
 func canonicalModelID(id string) string {
 	cur := strings.TrimSpace(id)
+	if strings.HasPrefix(cur, "custom:") {
+		return cur
+	}
 	for cur != "" {
 		lower := strings.ToLower(cur)
 		stripped := false
@@ -281,14 +284,19 @@ func buildModelFreeHistory(prev *modelSnapshot, authID, siteID string, models []
 		return nil
 	}
 	history := &modelFreeHistory{}
-	if validModelSnapshot(prev, authID, siteID) && prev.FreeHistory != nil {
-		history.Canonical = append(history.Canonical, prev.FreeHistory.Canonical...)
-		history.Exact = append(history.Exact, prev.FreeHistory.Exact...)
-		history.AllowedCanonical = append(history.AllowedCanonical, prev.FreeHistory.AllowedCanonical...)
-		history.AllowedExact = append(history.AllowedExact, prev.FreeHistory.AllowedExact...)
+	if validModelSnapshot(prev, authID, siteID) {
+		if prev.FreeHistory != nil {
+			history.Canonical = append(history.Canonical, prev.FreeHistory.Canonical...)
+			history.Exact = append(history.Exact, prev.FreeHistory.Exact...)
+			history.AllowedCanonical = append(history.AllowedCanonical, prev.FreeHistory.AllowedCanonical...)
+			history.AllowedExact = append(history.AllowedExact, prev.FreeHistory.AllowedExact...)
+		} else if prev.Models != nil {
+			// Seeding from the last good snapshot preserves free history when
+			// the guard was enabled after that snapshot was captured.
+			recordFreeModels(history, prev.Models)
+		}
 	}
 	recordFreeModels(history, models)
-	pruneModelFreeHistory(history, models)
 	history.Canonical = uniqueModelIDs(history.Canonical)
 	history.Exact = uniqueModelIDs(history.Exact)
 	history.AllowedCanonical = uniqueModelIDs(history.AllowedCanonical)
@@ -297,32 +305,6 @@ func buildModelFreeHistory(prev *modelSnapshot, authID, siteID string, models []
 		return nil
 	}
 	return history
-}
-
-func pruneModelFreeHistory(history *modelFreeHistory, models []CatalogModel) {
-	exactPresent := make(map[string]bool, len(models))
-	canonicalPresent := make(map[string]bool, len(models))
-	for _, model := range models {
-		if model.ID == "" {
-			continue
-		}
-		exactPresent[model.ID] = true
-		canonicalPresent[canonicalModelID(model.ID)] = true
-	}
-	history.Canonical = filterModelIDs(history.Canonical, canonicalPresent)
-	history.Exact = filterModelIDs(history.Exact, exactPresent)
-	history.AllowedCanonical = filterModelIDs(history.AllowedCanonical, canonicalPresent)
-	history.AllowedExact = filterModelIDs(history.AllowedExact, exactPresent)
-}
-
-func filterModelIDs(ids []string, present map[string]bool) []string {
-	out := ids[:0]
-	for _, id := range ids {
-		if present[id] {
-			out = append(out, id)
-		}
-	}
-	return out
 }
 
 func modelFreeHistoryMatches(history *modelFreeHistory, smartAggregation bool, requestedModel string) bool {
@@ -384,26 +366,50 @@ func aggregateCatalogModels(models []CatalogModel) []CatalogModel {
 	if len(models) == 0 {
 		return []CatalogModel{}
 	}
-	out := make([]CatalogModel, 0, len(models))
-	indexByCanonical := make(map[string]int, len(models))
+	order := make([]string, 0, len(models))
+	groups := make(map[string][]CatalogModel)
 	for _, m := range models {
 		canon := canonicalModelID(m.ID)
-		if idx, exists := indexByCanonical[canon]; exists {
-			if isFreeCatalogModel(m) && !isFreeCatalogModel(out[idx]) {
-				m.ID = canon
-				out[idx] = m
-			}
-			continue
+		if _, exists := groups[canon]; !exists {
+			order = append(order, canon)
 		}
-		indexByCanonical[canon] = len(out)
-		m.ID = canon
-		out = append(out, m)
+		groups[canon] = append(groups[canon], m)
+	}
+	out := make([]CatalogModel, 0, len(order))
+	for _, canon := range order {
+		variants := groups[canon]
+		var exact, firstFree, firstMatch *CatalogModel
+		for i := range variants {
+			m := &variants[i]
+			if m.ID == canon {
+				exact = m
+			}
+			if firstMatch == nil {
+				firstMatch = m
+			}
+			if firstFree == nil && catalogModelIsFree(m) {
+				firstFree = m
+			}
+		}
+		chosen := firstMatch
+		if exact != nil {
+			if catalogModelIsFree(exact) || firstFree == nil {
+				chosen = exact
+			} else {
+				chosen = firstFree
+			}
+		} else if firstFree != nil {
+			chosen = firstFree
+		}
+		model := *chosen
+		model.ID = canon
+		out = append(out, model)
 	}
 	return out
 }
 
 func resolveUpstreamCatalogModel(stored credential, authID, requestedModel string) string {
-	if stored.ModelDiscoveryFailure != "" || !validModelSnapshot(stored.ModelSnapshot, authID, stored.Site) {
+	if !validModelSnapshot(stored.ModelSnapshot, authID, stored.Site) {
 		return requestedModel
 	}
 	canonReq := canonicalModelID(requestedModel)
@@ -419,13 +425,13 @@ func resolveUpstreamCatalogModel(stored credential, authID, requestedModel strin
 			if firstMatch == nil {
 				firstMatch = m
 			}
-			if firstFree == nil && isFreeCatalogModel(*m) {
+			if firstFree == nil && catalogModelIsFree(m) {
 				firstFree = m
 			}
 		}
 	}
 	if exact != nil {
-		if isFreeCatalogModel(*exact) || requestedModel != canonReq {
+		if catalogModelIsFree(exact) || requestedModel != canonReq {
 			return exact.ID
 		}
 		if firstFree != nil {

@@ -145,9 +145,9 @@ func (s *Service) fetchGuardQuota(ctx context.Context, key string, req executorR
 				continue
 			}
 			if authIndex := strings.TrimSpace(entry.AuthIndex); authIndex != "" {
-				return s.FetchAccountQuota(ctx, req.HostCallbackID, call, authIndex, nil)
+				return s.fetchAccountQuota(ctx, req.HostCallbackID, call, authIndex, nil, false)
 			}
 		}
 	}
-	return s.FetchAccountQuota(ctx, req.HostCallbackID, call, key, req.StorageJSON)
+	return s.fetchAccountQuota(ctx, req.HostCallbackID, call, key, req.StorageJSON, false)
 }

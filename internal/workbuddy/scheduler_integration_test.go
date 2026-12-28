@@ -51,8 +51,8 @@ func TestAutomaticDailyActionsSpreadAcrossAccounts(t *testing.T) {
 			}
 		}
 		st := s.SchedulerSnapshot()
-		if st.Running || st.LastRunAt == nil || !strings.Contains(st.LastRunSummary, "新签到 3") ||
-			!strings.Contains(st.LastRunSummary, "共 3 个账号") {
+		if st.Running || st.LastRunAt == nil || !strings.Contains(st.LastRunSummary, "New check-ins: 3") ||
+			!strings.Contains(st.LastRunSummary, "Accounts: 3") {
 			t.Errorf("missing daily run summary: %+v", st)
 		}
 	})
@@ -210,17 +210,17 @@ func TestAutomaticDailyActionsRecordLastRunBeforeWindowEnds(t *testing.T) {
 			t.Fatal("test reached window end before observing the first run")
 		}
 		st = s.SchedulerSnapshot()
-		if st.LastRunAt == nil || !strings.Contains(st.LastRunSummary, "新签到 1") ||
-			!strings.Contains(st.LastRunSummary, "已处理 1/2") ||
-			!strings.Contains(st.LastRunSummary, "待执行 1") {
+		if st.LastRunAt == nil || !strings.Contains(st.LastRunSummary, "New check-ins: 1") ||
+			!strings.Contains(st.LastRunSummary, "Processed 1/2") ||
+			!strings.Contains(st.LastRunSummary, "Pending: 1") {
 			t.Errorf("last run not recorded before window end: %+v", st)
 		}
 		time.Sleep(time.Until(start.Add(12*time.Hour)) + time.Second)
 		synctest.Wait()
 		st = s.SchedulerSnapshot()
-		if st.LastRunAt == nil || !strings.Contains(st.LastRunSummary, "共 2 个账号") ||
-			!strings.Contains(st.LastRunSummary, "新签到 2") ||
-			strings.Contains(st.LastRunSummary, "待执行") {
+		if st.LastRunAt == nil || !strings.Contains(st.LastRunSummary, "Accounts: 2") ||
+			!strings.Contains(st.LastRunSummary, "New check-ins: 2") ||
+			strings.Contains(st.LastRunSummary, "Pending:") {
 			t.Errorf("window summary missing both runs: %+v", st)
 		}
 	})
@@ -242,7 +242,7 @@ func TestAutomaticDailyActionsPersistLastRunAcrossRestart(t *testing.T) {
 		synctest.Wait()
 		before := s.SchedulerSnapshot()
 		s.Close()
-		if before.LastRunAt == nil || !strings.Contains(before.LastRunSummary, "新签到 1") {
+		if before.LastRunAt == nil || !strings.Contains(before.LastRunSummary, "New check-ins: 1") {
 			t.Fatalf("scheduled run not recorded: %+v", before)
 		}
 		restarted := workbuddy.New()

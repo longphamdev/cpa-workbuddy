@@ -115,9 +115,6 @@ func (s *Service) discoverModelsWithMode(ctx context.Context, req authModelReque
 	}
 	var config json.RawMessage
 	err = request(ctx, chosen, req.HostCallbackID, call, "GET", "/v3/config", headers, nil, &config)
-	if ctx.Err() != nil {
-		return result, failure("model_discovery_cancelled", "model discovery was cancelled", 408)
-	}
 	if err != nil && allowRenew && !renewAttempted && canAttemptRenew(stored) {
 		if upstream, ok := errors.AsType[*upstreamError](err); ok && upstream.status == 401 {
 			if resp, handled, renewErr := s.tryRenewDiscovery(ctx, req, call, auth, chosen, stored, metadata, true); handled {
@@ -159,11 +156,8 @@ func (s *Service) tryRenewDiscovery(ctx context.Context, req authModelRequest, c
 	if renewErr == nil {
 		return resp, true, nil
 	}
-	if ctx.Err() != nil {
-		return ModelResponse{Provider: provider, Models: []ModelInfo{}}, true, failure("model_discovery_cancelled", "model discovery was cancelled", 408)
-	}
-	if detail, ok := errors.AsType[*Error](renewErr); ok && detail.Code == "host_log_failed" {
-		return ModelResponse{Provider: provider, Models: []ModelInfo{}}, true, renewErr
+	if resp.AuthUpdate.ID != "" {
+		return resp, true, renewErr
 	}
 	if applyFailure {
 		if reason, handled := discoveryReasonFromRenewError(renewErr); handled {
@@ -216,35 +210,11 @@ func (s *Service) finishDiscoveryFailure(ctx context.Context, req authModelReque
 
 func (s *Service) finishDiscovery(ctx context.Context, req authModelRequest, call func(string, []byte) ([]byte, error), chosen site, stored credential, metadata map[string]any, models []CatalogModel, status, reason string, changed bool) (ModelResponse, error) {
 	result := ModelResponse{Provider: provider, Models: []ModelInfo{}}
-	prefix := ""
-	if s.modelPrefixEnabled(chosen.id) {
-		prefix = chosen.modelPrefix
-	}
-	exposedModels := models
-	if s.excludeAutoModelsEnabled() {
-		exposedModels = filterCatalogModels(chosen.id, exposedModels)
-	}
-	if s.smartModelAggregationEnabled() {
-		exposedModels = aggregateCatalogModels(exposedModels)
-	}
+	exposedModels := s.exposedCatalogModels(chosen, models)
 	if status == "success" && len(exposedModels) == 0 {
 		status = "empty"
 	}
-	for _, model := range exposedModels {
-		info := ModelInfo{
-			ID: prefix + model.ID, Object: "model", OwnedBy: provider, Type: provider,
-			DisplayName: model.Name, Name: model.ID, ContextLength: model.ContextLength,
-			InputTokenLimit: model.ContextLength, OutputTokenLimit: model.MaxOutputTokens, MaxCompletionTokens: model.MaxOutputTokens,
-			SupportedInputModalities: []string{"text"}, SupportedOutputModalities: []string{"text"},
-		}
-		if catalogImages(chosen.id, model.ID, model.Images) {
-			info.SupportedInputModalities = append(info.SupportedInputModalities, "image")
-		}
-		if len(model.Efforts) > 0 {
-			info.Thinking = &ThinkingSupport{ZeroAllowed: slices.Contains(model.Efforts, "none"), Levels: model.Efforts}
-		}
-		result.Models = append(result.Models, info)
-	}
+	result.Models = s.modelInfosFromCatalog(chosen, exposedModels)
 	if changed {
 		var err error
 		result.AuthUpdate, err = authFromCredential(stored, metadata)
@@ -266,23 +236,63 @@ func (s *Service) finishDiscovery(ctx context.Context, req authModelRequest, cal
 		Message        string         `json:"message"`
 		Fields         map[string]any `json:"fields"`
 	}{req.HostCallbackID, level, "WorkBuddy model discovery", fields})
-	if err != nil {
-		return result, failure("internal_error", "cannot encode model discovery diagnostic", 500)
-	}
-	if call == nil {
-		return result, failure("host_unavailable", "host diagnostic callback is unavailable", 503)
-	}
-	reply, err := call("host.log", logRequest)
-	var envelope struct {
-		OK bool `json:"ok"`
-	}
-	if err != nil || json.Unmarshal(reply, &envelope) != nil || !envelope.OK {
-		return result, failure("host_log_failed", "cannot report model discovery diagnostic", 502)
+	if err == nil && call != nil {
+		_, _ = call("host.log", logRequest)
 	}
 	if ctx.Err() != nil {
 		return result, failure("model_discovery_cancelled", "model discovery was cancelled", 408)
 	}
 	return result, nil
+}
+
+func (s *Service) exposedCatalogModels(chosen site, models []CatalogModel) []CatalogModel {
+	exposed := models
+	if s.excludeAutoModelsEnabled() {
+		exposed = filterCatalogModels(chosen.id, exposed)
+	}
+	if s.smartModelAggregationEnabled() {
+		exposed = aggregateCatalogModels(exposed)
+	}
+	return exposed
+}
+
+func (s *Service) modelInfosFromCatalog(chosen site, exposed []CatalogModel) []ModelInfo {
+	prefix := ""
+	if s.modelPrefixEnabled(chosen.id) {
+		prefix = chosen.modelPrefix
+	}
+	out := make([]ModelInfo, 0, len(exposed))
+	for _, model := range exposed {
+		info := ModelInfo{
+			ID: prefix + model.ID, Object: "model", OwnedBy: provider, Type: provider,
+			DisplayName: model.Name, Name: model.ID, ContextLength: model.ContextLength,
+			InputTokenLimit: model.ContextLength, OutputTokenLimit: model.MaxOutputTokens, MaxCompletionTokens: model.MaxOutputTokens,
+			SupportedInputModalities: []string{"text"}, SupportedOutputModalities: []string{"text"},
+		}
+		if catalogImages(chosen.id, model.ID, model.Images) {
+			info.SupportedInputModalities = append(info.SupportedInputModalities, "image")
+		}
+		if len(model.Efforts) > 0 {
+			info.Thinking = &ThinkingSupport{ZeroAllowed: slices.Contains(model.Efforts, "none"), Levels: model.Efforts}
+		}
+		out = append(out, info)
+	}
+	return out
+}
+
+// snapshotModelInfos exposes the last valid retained snapshot after a token
+// rotation whose follow-up discovery failed. Returning these models keeps CPA
+// from unregistering the account's last good catalogue on a transient failure.
+func (s *Service) snapshotModelInfos(auth AuthData) []ModelInfo {
+	stored, _, _, err := credentialFromJSON(auth.StorageJSON)
+	if err != nil {
+		return []ModelInfo{}
+	}
+	chosen, err := credentialSite(stored)
+	if err != nil || !validModelSnapshot(stored.ModelSnapshot, auth.ID, chosen.id) {
+		return []ModelInfo{}
+	}
+	return s.modelInfosFromCatalog(chosen, s.exposedCatalogModels(chosen, stored.ModelSnapshot.Models))
 }
 
 // captureModelSnapshot attaches the current account catalog before a credential
@@ -323,10 +333,8 @@ func discoveryReason(err error) string {
 		switch detail.Code {
 		case "missing_cli_config", "invalid_model_config":
 			return detail.Code
-		case "host_http_failed", "host_unavailable":
+		case "host_http_failed", "host_unavailable", "invalid_upstream":
 			return "temporary_failure"
-		case "invalid_upstream":
-			return "invalid_model_config"
 		}
 	}
 	return "upstream_failure"

@@ -45,6 +45,9 @@ func host(t *testing.T, handle func(httpRequest) ([]byte, error)) hostCall {
 		if method == "host.log" {
 			return []byte(`{"ok":true,"result":{}}`), nil
 		}
+		if method == "host.http.operation_open" {
+			return nil, errors.New("unsupported")
+		}
 		if method != "host.http.do" {
 			t.Errorf("callback method = %s", method)
 			return nil, errors.New("unexpected callback")
@@ -151,7 +154,7 @@ func TestLoginRequiresKnownEntryAndBrowserOnlyInputs(t *testing.T) {
 	if wire.Identifier != "workbuddy" || len(wire.Identifiers) != 2 || wire.Identifiers[0] != "workbuddy" || wire.Identifiers[1] != "workbuddy-ai" || len(wire.CredentialProviders) != 1 || wire.CredentialProviders[0] != "workbuddy" {
 		t.Fatal("schema-10 login entries or credential provider routing changed")
 	}
-	if len(wire.Entries) != 2 || wire.Entries[0].Identifier != "workbuddy" || wire.Entries[0].Name != "WorkBuddy国内" || wire.Entries[1].Identifier != "workbuddy-ai" || wire.Entries[1].Name != "WorkBuddy国际" {
+	if len(wire.Entries) != 2 || wire.Entries[0].Identifier != "workbuddy" || wire.Entries[0].Name != "WorkBuddy China" || wire.Entries[1].Identifier != "workbuddy-ai" || wire.Entries[1].Name != "WorkBuddy International" {
 		t.Fatal("schema-10 login entry display names changed")
 	}
 }
@@ -380,7 +383,6 @@ func TestTerminalPollFailuresDiscardSessionWithoutSecretDetails(t *testing.T) {
 		{name: "server-error", path: "/v2/plugin/auth/token", status: 500, code: 500},
 		{name: "wrong-stage-pending-code", path: "/v2/plugin/auth/token", status: 200, code: 12151},
 		{name: "refused-account", path: "/v2/plugin/login/account", status: 403, code: 11004},
-		{name: "transport", path: "/v2/plugin/auth/token", transport: true},
 		{name: "missing-expiry", path: "/v2/plugin/auth/token", invalidToken: true},
 		{name: "malformed-token", path: "/v2/plugin/auth/token", malformedData: true},
 		{name: "malformed-account", path: "/v2/plugin/login/account", malformedData: true},

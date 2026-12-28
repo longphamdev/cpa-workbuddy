@@ -6,14 +6,26 @@ import (
 	"strings"
 )
 
+// chatToolPolicy adapts tool calls to the consumer of the native stream. SDK
+// converters keep only one name fragment, and those for Claude and Gemini
+// replace unreadable arguments with an empty object.
+type chatToolPolicy struct {
+	names        toolNames
+	joinNames    bool
+	validateArgs bool
+}
+
 type chatToolCall struct {
 	id        string
+	published bool
+	json      messagesJSON
+	badJSON   bool
 	name      strings.Builder
 	kind      string
 	arguments strings.Builder
 }
 
-func (choice *chatChoice) addToolDeltas(raw json.RawMessage, names map[string]string, aggregate bool, size *int) (json.RawMessage, error) {
+func (choice *chatChoice) addToolDeltas(raw json.RawMessage, policy chatToolPolicy, aggregate bool, size *int) (json.RawMessage, error) {
 	malformed := func() error {
 		return failure("upstream_stream_malformed", "WorkBuddy returned invalid tool call fragments", 502)
 	}
@@ -82,11 +94,28 @@ func (choice *chatChoice) addToolDeltas(raw json.RawMessage, names map[string]st
 				if json.Unmarshal(value, &name) != nil {
 					return nil, malformed()
 				}
-				if name != "" {
+				// Some streams repeat the whole name instead of continuing it.
+				current := call.name.String()
+				repeated := name != "" && name == current
+				extend := repeated && policy.names.canExtend(current, name)
+				if name != "" && (!repeated || extend) {
+					if call.published {
+						return nil, malformed()
+					}
 					*size += chatEncodedTextSize(name)
 					call.name.WriteString(name)
 				}
-				if len(names) > 0 {
+				if policy.joinNames {
+					delete(fn, "name")
+					if name = call.name.String(); !call.published && policy.names.complete(name) {
+						if err := compatibilitySet(fn, "name", policy.names.restore(name)); err != nil {
+							return nil, malformed()
+						}
+						call.published = true
+					}
+					changed, functionChanged = true, true
+				} else if repeated && !extend {
+					// The complete name was already sent on an earlier frame.
 					delete(fn, "name")
 					changed, functionChanged = true, true
 				}
@@ -95,6 +124,9 @@ func (choice *chatChoice) addToolDeltas(raw json.RawMessage, names map[string]st
 				var text string
 				if json.Unmarshal(value, &text) != nil {
 					return nil, malformed()
+				}
+				if policy.validateArgs && !call.badJSON {
+					call.badJSON = !call.json.feed(text)
 				}
 				if aggregate {
 					*size += chatEncodedTextSize(text)
@@ -140,7 +172,16 @@ func (choice *chatChoice) completeTools() bool {
 	return true
 }
 
-func (choice *chatChoice) aggregatedTools(names map[string]string) []map[string]any {
+func (choice *chatChoice) validArguments() bool {
+	for _, call := range choice.tools {
+		if call.badJSON || call.json.started && !call.json.complete() {
+			return false
+		}
+	}
+	return true
+}
+
+func (choice *chatChoice) aggregatedTools(names toolNames) []map[string]any {
 	indexes := make([]int, 0, len(choice.tools))
 	for index := range choice.tools {
 		indexes = append(indexes, index)
@@ -149,19 +190,16 @@ func (choice *chatChoice) aggregatedTools(names map[string]string) []map[string]
 	calls := make([]map[string]any, 0, len(indexes))
 	for _, index := range indexes {
 		call := choice.tools[index]
-		name := call.name.String()
-		if original, exists := names[name]; exists {
-			name = original
-		}
+		name := names.restore(call.name.String())
 		calls = append(calls, map[string]any{"id": call.id, "type": "function", "function": map[string]string{"name": name, "arguments": call.arguments.String()}})
 	}
 	return calls
 }
 
-// Names may themselves be fragmented. Publish the complete client spelling at
-// the finish boundary; arguments keep flowing while the spelling is collected.
-func (choice *chatChoice) finishToolNames(delta map[string]json.RawMessage, names map[string]string) error {
-	if len(names) == 0 || len(choice.tools) == 0 {
+// Names may themselves be fragmented. Publish the spellings that could not be
+// settled earlier; arguments keep flowing while they are collected.
+func (choice *chatChoice) finishToolNames(delta map[string]json.RawMessage, names toolNames) error {
+	if len(choice.tools) == 0 {
 		return nil
 	}
 	malformed := func() error {
@@ -180,8 +218,13 @@ func (choice *chatChoice) finishToolNames(delta map[string]json.RawMessage, name
 		byIndex[index] = call
 	}
 	indexes := make([]int, 0, len(choice.tools))
-	for index := range choice.tools {
-		indexes = append(indexes, index)
+	for index, call := range choice.tools {
+		if !call.published {
+			indexes = append(indexes, index)
+		}
+	}
+	if len(indexes) == 0 {
+		return nil
 	}
 	sort.Ints(indexes)
 	for _, index := range indexes {
@@ -198,11 +241,8 @@ func (choice *chatChoice) finishToolNames(delta map[string]json.RawMessage, name
 		if raw := call["function"]; chatHasJSONValue(raw) && json.Unmarshal(raw, &function) != nil {
 			return malformed()
 		}
-		name := choice.tools[index].name.String()
-		if original, exists := names[name]; exists {
-			name = original
-		}
-		encoded, err := json.Marshal(name)
+		choice.tools[index].published = true
+		encoded, err := json.Marshal(names.restore(choice.tools[index].name.String()))
 		if err != nil {
 			return malformed()
 		}

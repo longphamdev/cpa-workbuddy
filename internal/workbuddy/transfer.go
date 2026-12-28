@@ -6,7 +6,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/url"
-	"path/filepath"
 	"sort"
 	"strings"
 	"time"
@@ -40,6 +39,7 @@ type transferPreviewEntry struct {
 	HasToken   bool   `json:"has_token"`
 	Importable bool   `json:"importable"`
 	Problem    string `json:"problem,omitempty"`
+	Warning    string `json:"warning,omitempty"`
 }
 
 type transferPreview struct {
@@ -218,6 +218,9 @@ func transferRecordProblem(record transferRecord, position int) string {
 	if record.ExpiresAt < 0 || record.RefreshExpiresAt < 0 {
 		return fmt.Sprintf("item %d has a negative expiry", position)
 	}
+	if !validTransferExpiry(record.ExpiresAt) || !validTransferExpiry(record.RefreshExpiresAt) {
+		return fmt.Sprintf("item %d has an expiry out of range", position)
+	}
 	if strings.TrimSpace(uid) == "" {
 		return fmt.Sprintf("item %d is missing uid", position)
 	}
@@ -234,6 +237,14 @@ func transferRecordProblem(record transferRecord, position int) string {
 		return fmt.Sprintf("item %d has an unsupported domain", position)
 	}
 	return ""
+}
+
+func validTransferExpiry(ms int64) bool {
+	if ms <= 0 {
+		return true
+	}
+	year := time.UnixMilli(ms).UTC().Year()
+	return year >= 1970 && year <= 9999
 }
 
 func authRawAccount(record transferRecord) map[string]any {
@@ -290,10 +301,14 @@ func previewTransferFile(raw []byte) (transferPreview, error) {
 	preview := transferPreview{Accounts: make([]transferPreviewEntry, len(records)), Total: len(records)}
 	for i, record := range records {
 		problem := record.problem
+		warning := ""
+		if problem == "" && record.ExpiresAt == 0 && strings.TrimSpace(record.RefreshToken) == "" {
+			warning = "no expiresAt or refresh_token; the imported credential expires in 5 minutes and cannot be renewed"
+		}
 		preview.Accounts[i] = transferPreviewEntry{
 			Index: i, UID: record.UID, Nickname: record.Nickname, Email: record.Email,
 			Site: transferRegion(transferDomain(record)), HasToken: strings.TrimSpace(record.AccessToken) != "",
-			Importable: problem == "", Problem: problem,
+			Importable: problem == "", Problem: problem, Warning: warning,
 		}
 	}
 	return preview, nil
@@ -402,9 +417,13 @@ func mergeImportedCredential(base, next credential) credential {
 	}
 	if strings.TrimSpace(next.RefreshToken) == "" {
 		merged.RefreshToken = base.RefreshToken
-	}
-	if next.RefreshExpiresAt == nil {
 		merged.RefreshExpiresAt = base.RefreshExpiresAt
+	} else if next.RefreshExpiresAt == nil {
+		if next.RefreshToken == base.RefreshToken {
+			merged.RefreshExpiresAt = base.RefreshExpiresAt
+		} else {
+			merged.RefreshExpiresAt = nil
+		}
 	}
 	if strings.TrimSpace(next.DisplayName) != "" {
 		merged.DisplayName = next.DisplayName
@@ -515,7 +534,17 @@ func importTransferRecords(call func(string, []byte) ([]byte, error), text strin
 	for _, entry := range entries {
 		rec, getErr := hostAuthGet(call, entry.AuthIndex)
 		if getErr != nil {
-			return importTransferResult{}, getErr
+			name := strings.TrimSpace(entry.Name)
+			if name == "" {
+				name = strings.TrimSpace(entry.AuthIndex)
+			}
+			message := fmt.Sprintf("cannot read existing credential %s: %v", name, getErr)
+			if detail, ok := getErr.(*Error); ok {
+				clone := *detail
+				clone.Message = message
+				return importTransferResult{}, &clone
+			}
+			return importTransferResult{}, failure("host_auth_unavailable", message, 503)
 		}
 		id, _, idErr := credentialIdentity(rec.Stored)
 		if idErr != nil {
@@ -542,9 +571,7 @@ func importTransferRecords(call func(string, []byte) ([]byte, error), text strin
 			if rec.FileName == "" {
 				authErr = failure("host_save_failed", "existing credential is missing the host file name", 502)
 			} else {
-				// Use the same basename as hostAuthSaveCredential, even if an
-				// older import left a different name in the stored JSON.
-				mergedCredential.FileName = filepath.Base(rec.FileName)
+				mergedCredential.FileName = rec.FileName
 				auth, authErr = authFromCredential(mergedCredential, rec.Auth.Metadata)
 			}
 		} else {
@@ -555,7 +582,7 @@ func importTransferRecords(call func(string, []byte) ([]byte, error), text strin
 		}
 		var saveErr error
 		if exists {
-			saveErr = hostAuthSaveCredential(call, rec, auth)
+			_, saveErr = hostAuthSaveCredential(call, rec, auth)
 		} else {
 			saveErr = hostAuthSaveNewCredential(call, auth)
 		}

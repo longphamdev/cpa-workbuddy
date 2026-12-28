@@ -15,11 +15,12 @@ import (
 )
 
 const (
-	provider    = "workbuddy"
-	appVersion  = "5.9.3"
-	cliVersion  = "2.165.0"
-	loginWindow = 5 * time.Minute
-	maxSessions = 128
+	provider         = "workbuddy"
+	appVersion       = "5.9.3"
+	cliVersion       = "2.165.0"
+	loginWindow      = 5 * time.Minute
+	maxSessions      = 128
+	saveFlushTimeout = 2 * time.Second
 )
 
 // Error is safe to return across the plugin RPC boundary.
@@ -106,9 +107,12 @@ type Service struct {
 	cancelExec    context.CancelFunc
 	jobs          sync.WaitGroup
 	refreshes     map[string]*refreshAccount
+	pendingMu     sync.Mutex
+	pendingSaves  map[string]pendingCredentialSave
 	compatibility chatCompatibility
 
 	cfgMu              sync.RWMutex
+	cfgFileMu          sync.Mutex // held while loading or saving settings and applying them
 	cfg                PluginConfig
 	configPath         string
 	hostCall           func(string, []byte) ([]byte, error)
@@ -120,6 +124,8 @@ type Service struct {
 	schedWake          chan struct{}
 	schedState         SchedulerStatus
 	schedPath          string
+	submissions        map[string]string // guarded by schedMu
+	schedSaveMu        sync.Mutex
 	usage              *usageTracker
 	cooldownMu         sync.Mutex
 	cooldowns          map[modelCooldownKey]ModelCooldown
@@ -148,13 +154,18 @@ func New() *Service {
 		}
 	}
 	if usagePath := DefaultUsagePath(); usagePath != "" {
-		_ = s.usage.setPathAndLoad(usagePath)
+		s.usage.setPathAndLoad(usagePath)
 	}
 	s.schedPath = DefaultSchedulerStatePath()
 	if s.schedPath != "" {
-		if loaded, ok, err := loadSchedulerState(s.schedPath); err == nil && ok {
+		if loaded, ok, err := loadSchedulerState(s.schedPath); err != nil {
+			// The file may have listed check-ins already sent today.
+			s.schedState.LastRunSummary = "Scheduler state could not be read; automatic check-in resumes tomorrow (UTC+8)"
+			s.submissions = map[string]string{allAccounts: workBuddyDay(time.Now())}
+		} else if ok {
 			s.schedState.LastRunAt = loaded.LastRunAt
 			s.schedState.LastRunSummary = loaded.LastRunSummary
+			s.submissions = loaded.Submissions
 		}
 	}
 	return s
@@ -175,6 +186,7 @@ func (s *Service) Close() {
 		}
 		s.mu.Unlock()
 		s.jobs.Wait()
+		s.flushPendingCredentialSaves()
 		s.mu.Lock()
 		s.refreshes = nil
 		s.mu.Unlock()
@@ -250,8 +262,8 @@ func (s *Service) Handle(ctx context.Context, method string, raw []byte, call fu
 			"identifiers":          []string{"workbuddy", "workbuddy-ai"},
 			"credential_providers": []string{provider},
 			"entries": []map[string]string{
-				{"identifier": "workbuddy", "name": "WorkBuddy国内"},
-				{"identifier": "workbuddy-ai", "name": "WorkBuddy国际"},
+				{"identifier": "workbuddy", "name": "WorkBuddy China"},
+				{"identifier": "workbuddy-ai", "name": "WorkBuddy International"},
 			},
 		}, nil
 	}
@@ -537,13 +549,43 @@ func (s *Service) poll(ctx context.Context, req loginRequest, call func(string, 
 	}
 	auth, err = preserveLoginFileName(auth, req.HostCallbackID, call)
 	if err != nil {
+		if detail, ok := err.(*Error); ok && detail.Code == "host_auth_unavailable" {
+			keep = true
+		}
 		return nil, err
 	}
+	auth = s.carryGuardState(auth, call)
 	auth = s.captureModelSnapshot(pollCtx, auth, req.HostCallbackID, call)
 	if cancelled() {
 		return invalidSession(), nil
 	}
 	return PollResponse{Status: "success", Auth: auth}, nil
+}
+
+func (s *Service) carryGuardState(auth AuthData, call func(string, []byte) ([]byte, error)) AuthData {
+	entries, err := hostAuthList(call)
+	if err != nil {
+		return auth
+	}
+	for _, entry := range entries {
+		if entry.ID != auth.ID || strings.TrimSpace(entry.AuthIndex) == "" {
+			continue
+		}
+		existing, err := hostAuthGet(call, entry.AuthIndex)
+		if err != nil || !validModelSnapshot(existing.Stored.ModelSnapshot, auth.ID, existing.Site.id) {
+			return auth
+		}
+		stored, metadata, handled, err := credentialFromJSON(auth.StorageJSON)
+		if err != nil || !handled {
+			return auth
+		}
+		stored.ModelSnapshot = existing.Stored.ModelSnapshot
+		if restored, err := authFromCredential(stored, metadata); err == nil {
+			return restored
+		}
+		return auth
+	}
+	return auth
 }
 
 type hostRequest struct {
@@ -552,6 +594,65 @@ type hostRequest struct {
 	Headers        map[string][]string `json:"headers"`
 	Body           []byte              `json:"body,omitempty"`
 	HostCallbackID string              `json:"host_callback_id,omitempty"`
+	OperationID    string              `json:"operation_id,omitempty"`
+}
+
+// callHostHTTP performs a non-streaming host HTTP request. When the host
+// supports cancellable HTTP operations, cancellation of ctx cancels the
+// in-flight upstream request; older hosts keep working without it.
+func callHostHTTP(ctx context.Context, callbackID string, call func(string, []byte) ([]byte, error), req hostRequest) ([]byte, error) {
+	if call == nil {
+		return nil, failure("host_unavailable", "host HTTP callback is unavailable", 503)
+	}
+	if req.HostCallbackID == "" {
+		req.HostCallbackID = callbackID
+	}
+	operationID := ""
+	if ctx != nil && ctx.Done() != nil {
+		openReq, err := json.Marshal(struct {
+			HostCallbackID string `json:"host_callback_id,omitempty"`
+		}{HostCallbackID: req.HostCallbackID})
+		if err != nil {
+			return nil, failure("internal_error", "cannot encode host HTTP operation request", 500)
+		}
+		if reply, err := call("host.http.operation_open", openReq); err == nil {
+			var envelope struct {
+				OK     bool `json:"ok"`
+				Result struct {
+					OperationID string `json:"operation_id"`
+				} `json:"result"`
+			}
+			if json.Unmarshal(reply, &envelope) == nil && envelope.OK {
+				operationID = strings.TrimSpace(envelope.Result.OperationID)
+			}
+		}
+	}
+	if operationID != "" {
+		req.OperationID = operationID
+	}
+	raw, err := json.Marshal(req)
+	if err != nil {
+		return nil, failure("internal_error", "cannot encode host HTTP request", 500)
+	}
+	if operationID == "" {
+		return call("host.http.do", raw)
+	}
+	finished := make(chan struct{})
+	stop := context.AfterFunc(ctx, func() {
+		defer close(finished)
+		cancelReq, cErr := json.Marshal(struct {
+			HostCallbackID string `json:"host_callback_id,omitempty"`
+			OperationID    string `json:"operation_id"`
+		}{HostCallbackID: req.HostCallbackID, OperationID: operationID})
+		if cErr == nil {
+			_, _ = call("host.http.cancel", cancelReq)
+		}
+	})
+	reply, err := call("host.http.do", raw)
+	if !stop() {
+		<-finished
+	}
+	return reply, err
 }
 
 type upstreamError struct {
@@ -564,8 +665,14 @@ type upstreamError struct {
 func (e *upstreamError) Error() string { return "WorkBuddy request failed" }
 
 func transient(err error, pendingCode int) bool {
-	e, ok := err.(*upstreamError)
-	return ok && (e.status == 408 || e.status == 429 || (pendingCode != 0 && e.code == pendingCode))
+	if e, ok := err.(*upstreamError); ok {
+		return e.status == 408 || e.status == 429 || e.status == 502 || e.status == 503 || e.status == 504 ||
+			(pendingCode != 0 && e.code == pendingCode)
+	}
+	if detail, ok := err.(*Error); ok {
+		return detail.Code == "host_http_failed"
+	}
+	return false
 }
 
 func publicUpstreamError(err error) error {
@@ -590,14 +697,7 @@ func request(ctx context.Context, chosen site, callbackID string, call func(stri
 	if len(headers["User-Agent"]) == 0 {
 		headers["User-Agent"] = []string{"WorkBuddy/" + appVersion}
 	}
-	raw, err := json.Marshal(hostRequest{Method: method, URL: chosen.endpoint + path, Headers: headers, Body: body, HostCallbackID: callbackID})
-	if err != nil {
-		return failure("internal_error", "cannot encode host HTTP request", 500)
-	}
-	reply, err := call("host.http.do", raw)
-	if ctx.Err() != nil {
-		return failure("login_cancelled", "browser login was cancelled or expired", 408)
-	}
+	reply, err := callHostHTTP(ctx, callbackID, call, hostRequest{Method: method, URL: chosen.endpoint + path, Headers: headers, Body: body, HostCallbackID: callbackID})
 	if err != nil {
 		return failure("host_http_failed", "host HTTP request failed", 502)
 	}

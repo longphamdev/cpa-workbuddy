@@ -21,7 +21,9 @@ var compatibilityFlagged = []struct {
 	pattern *regexp.Regexp
 	to      string
 }{
-	{regexp.MustCompile(`(?i)x-anthropic-billing-header:[^\n]*\n?`), ""},
+	// Clients write this header on a line of its own. A mention inside other
+	// text is content, and deleting to the end of that line would lose it.
+	{regexp.MustCompile(`(?im)^[ \t]*x-anthropic-billing-header:[^\n]*\n?`), ""},
 	{regexp.MustCompile(`(?i)You are Claude Code, Anthropic['’]s official CLI for Claude`), "You are Claude Code, Anthropic's CLI for Claude"},
 	{regexp.MustCompile(`(?i)Main branch \(you will usually use this for PRs\)`), "Main branch (usually the base for PRs)"},
 	{regexp.MustCompile(`(?i)You are an AI agent powered by DeepSeek Harness\.?`), "You are an AI agent, powered by DeepSeek Harness."},
@@ -33,12 +35,13 @@ var compatibilityDshLines = []struct {
 	pattern *regexp.Regexp
 	to      string
 }{
-	{regexp.MustCompile(`You are an AI agent,? powered by DeepSeek Harness\.?`), "You are an AI agent."},
-	{regexp.MustCompile(`DeepSeek Harness (Web GUI)`), "$1"},
-	{regexp.MustCompile(`DeepSeek Harness (implementation checkout)`), "agent $1"},
+	{regexp.MustCompile(`(?i)You are an AI agent,? powered by DeepSeek Harness\.?`), "You are an AI agent."},
+	{regexp.MustCompile(`(?i)DeepSeek Harness (Web GUI)`), "$1"},
+	{regexp.MustCompile(`(?i)DeepSeek Harness (implementation checkout)`), "agent $1"},
 	{regexp.MustCompile(`\bDSH itself\b`), "the agent itself"},
 }
-var compatibilityDshNames = regexp.MustCompile(`DeepSeek Harness|DSH`)
+var compatibilityDshNames = regexp.MustCompile(`(?i:DeepSeek Harness)|DSH`)
+var compatibilityHarnessMention = regexp.MustCompile(`(?i)DeepSeek Harness`)
 
 func compatibilityError(message string) error {
 	return failure("invalid_request", message, 400)
@@ -69,8 +72,18 @@ func compatibilityString(raw json.RawMessage) string {
 	return text
 }
 
+// encodeVerbatim leaves <, > and & alone. The SDK copies some raw JSON, such as
+// tool input and results, into strings, where an escape would become text.
+func encodeVerbatim(value any) (json.RawMessage, error) {
+	var out bytes.Buffer
+	encoder := json.NewEncoder(&out)
+	encoder.SetEscapeHTML(false)
+	err := encoder.Encode(value)
+	return bytes.TrimSuffix(out.Bytes(), []byte("\n")), err
+}
+
 func compatibilitySet(object map[string]json.RawMessage, key string, value any) error {
-	raw, err := json.Marshal(value)
+	raw, err := encodeVerbatim(value)
 	if err != nil {
 		return compatibilityError("cannot encode compatibility " + key)
 	}
@@ -152,32 +165,32 @@ func compatibilityText(raw json.RawMessage, rewrite func(string) string, textOnl
 	return encoded, true, nil
 }
 
-func commaChatBody(body map[string]json.RawMessage) (changed bool, systemChanged bool, err error) {
+// commaChatBody rewords the refused opener in system prompts only.
+func commaChatBody(body map[string]json.RawMessage) (bool, error) {
 	messages, err := compatibilityMessages(body)
 	if err != nil {
-		return false, false, err
+		return false, err
 	}
+	changed := false
 	for _, message := range messages {
-		role := compatibilityString(message["role"])
-		if role != "system" && role != "assistant" {
+		if compatibilityString(message["role"]) != "system" {
 			continue
 		}
 		next, mine, err := compatibilityText(message["content"], func(text string) string {
 			return compatibilityOpener.ReplaceAllString(text, "$1, $2")
 		}, false, false)
 		if err != nil {
-			return false, false, err
+			return false, err
 		}
 		if mine {
 			message["content"] = next
 			changed = true
-			systemChanged = systemChanged || role == "system"
 		}
 	}
 	if changed {
 		err = compatibilitySet(body, "messages", messages)
 	}
-	return changed, systemChanged, err
+	return changed, err
 }
 
 func compatibilityUnflag(text string) string {
@@ -204,12 +217,9 @@ func compatibilityUnflag(text string) string {
 	return text
 }
 
-func compatibilityDsh(text string, said bool) string {
+func compatibilityDsh(text string) string {
 	for _, rule := range compatibilityDshLines {
 		text = rule.pattern.ReplaceAllString(text, rule.to)
-	}
-	if said {
-		return text
 	}
 	matches := compatibilityDshNames.FindAllStringIndex(text, -1)
 	if len(matches) == 0 {
@@ -220,10 +230,10 @@ func compatibilityDsh(text string, said bool) string {
 	for _, match := range matches {
 		// The optional article can match only when its own left boundary
 		// passes. Otherwise JavaScript retries at the harness name itself.
-		if text[match[0]:match[1]] == "DeepSeek Harness" && match[0] >= 4 {
+		if strings.EqualFold(text[match[0]:match[1]], "DeepSeek Harness") && match[0] >= 4 {
 			start := match[0] - 4
 			article := text[start:match[0]]
-			if (article == "The " || article == "the ") && (start == 0 || !compatibilityPathByte(text[start-1], true)) {
+			if strings.EqualFold(article, "The ") && (start == 0 || !compatibilityPathByte(text[start-1], true)) {
 				match[0] = start
 			}
 		}
@@ -233,9 +243,10 @@ func compatibilityDsh(text string, said bool) string {
 			after = true
 		}
 		out.WriteString(text[last:match[0]])
+		matched := text[match[0]:match[1]]
 		if before || after {
-			out.WriteString(text[match[0]:match[1]])
-		} else if strings.HasPrefix(text[match[0]:match[1]], "The ") {
+			out.WriteString(matched)
+		} else if len(matched) >= 4 && strings.EqualFold(matched[:4], "The ") && matched[0] >= 'A' && matched[0] <= 'Z' {
 			out.WriteString("The agent harness")
 		} else {
 			out.WriteString("the agent harness")
@@ -254,40 +265,48 @@ func compatibilityPathByte(c byte, before bool) bool {
 	return compatibilityWordByte(c) || c == '/' || c == '\\' || c == '@' || c == '-' || before && (c == '.' || c == '~' || c == ':')
 }
 
+// normalizeHarnessBody rewrites only text that client programs generate: system
+// prompts and tool descriptions. User, assistant and tool text is never changed.
+// The harness name is replaced only when the system prompt identifies that
+// harness, because DSH alone is an ordinary abbreviation.
 func normalizeHarnessBody(body map[string]json.RawMessage, nativeMessages bool) error {
 	messages, err := compatibilityMessages(body)
 	if err != nil {
 		return err
 	}
+	harness := compatibilityHarnessMention.MatchString(compatibilityContentText(body["system"]))
+	for _, message := range messages {
+		harness = harness || compatibilitySystemRole(message) && compatibilityHarnessMention.MatchString(compatibilityContentText(message["content"]))
+	}
+	rewrite := func(raw json.RawMessage) (json.RawMessage, bool, error) {
+		flagged := false
+		if !nativeMessages {
+			raw, flagged, err = compatibilityText(raw, compatibilityUnflag, false, true)
+			if err != nil {
+				return nil, false, err
+			}
+		}
+		if !harness {
+			return raw, flagged, nil
+		}
+		next, named, err := compatibilityText(raw, compatibilityDsh, true, false)
+		return next, flagged || named, err
+	}
 	out := make([]map[string]json.RawMessage, 0, len(messages))
 	changed := false
 	for _, message := range messages {
-		role := compatibilityString(message["role"])
-		content := message["content"]
-		mine := false
-		if !nativeMessages {
-			content, mine, err = compatibilityText(content, compatibilityUnflag, false, true)
+		if compatibilitySystemRole(message) {
+			content, mine, err := rewrite(message["content"])
 			if err != nil {
 				return err
 			}
-			if mine && role == "system" && compatibilityEmptyContent(content) {
+			if mine {
 				changed = true
-				continue
+				if compatibilityEmptyContent(content) {
+					continue
+				}
+				message["content"] = content
 			}
-		}
-		if role != "tool" {
-			var hidden bool
-			content, hidden, err = compatibilityText(content, func(text string) string {
-				return compatibilityDsh(text, role != "system" && role != "developer")
-			}, true, false)
-			if err != nil {
-				return err
-			}
-			mine = mine || hidden
-		}
-		if mine {
-			message["content"] = content
-			changed = true
 		}
 		out = append(out, message)
 	}
@@ -297,7 +316,7 @@ func normalizeHarnessBody(body map[string]json.RawMessage, nativeMessages bool) 
 		}
 	}
 	if raw, ok := body["system"]; ok {
-		next, changed, err := compatibilityText(raw, func(text string) string { return compatibilityDsh(text, false) }, true, false)
+		next, changed, err := rewrite(raw)
 		if err != nil {
 			return err
 		}
@@ -306,7 +325,7 @@ func normalizeHarnessBody(body map[string]json.RawMessage, nativeMessages bool) 
 		}
 	}
 	if raw, ok := body["tools"]; ok {
-		next, changed, err := compatibilityDescriptions(raw, 0)
+		next, changed, err := compatibilityDescriptions(raw, 0, harness)
 		if err != nil {
 			return err
 		}
@@ -315,6 +334,11 @@ func normalizeHarnessBody(body map[string]json.RawMessage, nativeMessages bool) 
 		}
 	}
 	return nil
+}
+
+func compatibilitySystemRole(message map[string]json.RawMessage) bool {
+	role := compatibilityString(message["role"])
+	return role == "system" || role == "developer"
 }
 
 func compatibilityEmptyContent(raw json.RawMessage) bool {
@@ -326,7 +350,7 @@ func compatibilityEmptyContent(raw json.RawMessage) bool {
 	return strings.TrimSpace(compatibilityString(raw)) == ""
 }
 
-func compatibilityDescriptions(raw json.RawMessage, depth int) (json.RawMessage, bool, error) {
+func compatibilityDescriptions(raw json.RawMessage, depth int, harness bool) (json.RawMessage, bool, error) {
 	trimmed := bytes.TrimSpace(raw)
 	if len(trimmed) == 0 {
 		return nil, false, compatibilityError("invalid compatibility tool JSON")
@@ -345,7 +369,7 @@ func compatibilityDescriptions(raw json.RawMessage, depth int) (json.RawMessage,
 			return nil, false, compatibilityError("invalid compatibility tools array")
 		}
 		for i, item := range items {
-			next, mine, err := compatibilityDescriptions(item, depth+1)
+			next, mine, err := compatibilityDescriptions(item, depth+1, harness)
 			if err != nil {
 				return nil, false, err
 			}
@@ -363,7 +387,10 @@ func compatibilityDescriptions(raw json.RawMessage, depth int) (json.RawMessage,
 		for key, item := range fields {
 			if key == "description" && len(bytes.TrimSpace(item)) > 0 && bytes.TrimSpace(item)[0] == '"' {
 				text := compatibilityString(item)
-				next := compatibilityDsh(text, false)
+				next := text
+				if harness {
+					next = compatibilityDsh(text)
+				}
 				if next != text {
 					if err := compatibilitySet(fields, key, next); err != nil {
 						return nil, false, err
@@ -372,7 +399,7 @@ func compatibilityDescriptions(raw json.RawMessage, depth int) (json.RawMessage,
 				}
 				continue
 			}
-			next, mine, err := compatibilityDescriptions(item, depth+1)
+			next, mine, err := compatibilityDescriptions(item, depth+1, harness)
 			if err != nil {
 				return nil, false, err
 			}

@@ -196,6 +196,8 @@ func (h *rotationHost) call(method string, raw []byte) ([]byte, error) {
 		return json.Marshal(map[string]any{"ok": true, "result": map[string]any{"payload": payload, "done": true}})
 	case "host.http.stream_close", "host.stream.emit", "host.stream.close":
 		return []byte(`{"ok":true,"result":{}}`), nil
+	case "host.http.operation_open":
+		return nil, errors.New("unsupported")
 	default:
 		return nil, fmt.Errorf("unexpected host callback %s", method)
 	}
@@ -245,8 +247,19 @@ func TestRefreshReturnsScopedTokensWithoutHostMutation(t *testing.T) {
 				t.Fatal("refresh response omitted renewed tokens")
 			}
 			expires, err := time.Parse(time.RFC3339Nano, fmt.Sprint(got.Auth.Metadata["expires_at"]))
-			if err != nil || expires.Before(before.Add(59*time.Minute)) || expires.After(time.Now().Add(61*time.Minute)) || !got.NextRefreshAfter.IsZero() || !got.Auth.NextRefreshAfter.IsZero() || fmt.Sprint(got.Auth.Metadata["refresh_interval_seconds"]) != "300" {
-				t.Fatal("renewed expiry or native periodic refresh metadata was lost")
+			if err != nil || expires.Before(before.Add(59*time.Minute)) || expires.After(time.Now().Add(61*time.Minute)) {
+				t.Fatal("renewed expiry was lost")
+			}
+			rawInterval, err := json.Marshal(got.Auth.Metadata["refresh_interval_seconds"])
+			if err != nil {
+				t.Fatal(err)
+			}
+			var intervalSeconds int64
+			if err := json.Unmarshal(rawInterval, &intervalSeconds); err != nil || intervalSeconds <= int64((5*time.Minute)/time.Second) {
+				t.Fatalf("refresh_interval_seconds = %s, want a long interval rather than the five-minute lead", rawInterval)
+			}
+			if got.Auth.NextRefreshAfter.IsZero() || !got.NextRefreshAfter.Equal(got.Auth.NextRefreshAfter) || got.NextRefreshAfter.Before(expires.Add(-6*time.Minute)) || got.NextRefreshAfter.After(expires.Add(-4*time.Minute)) {
+				t.Fatalf("NextRefreshAfter = %v, want expiry minus 5m (%v)", got.NextRefreshAfter, expires)
 			}
 			if h.saves != 0 || !bytes.Equal(original, h.raw(auth.ID)) {
 				t.Fatal("plugin installed or persisted a refresh result")
@@ -354,8 +367,11 @@ func TestRefreshAbsoluteExpiryAndOmittedTokenFields(t *testing.T) {
 			t.Fatal(err)
 		}
 		got := result.(workbuddy.RefreshResponse)
-		if !got.NextRefreshAfter.IsZero() || got.Auth.Metadata["expires_at"] != "2030-01-01T00:00:00Z" || got.Auth.Metadata["refresh_expires_at"] != "2031-01-01T00:00:00Z" || got.Auth.Metadata["refresh_token"] != "refresh-start" {
+		if got.Auth.Metadata["expires_at"] != "2030-01-01T00:00:00Z" || got.Auth.Metadata["refresh_expires_at"] != "2031-01-01T00:00:00Z" || got.Auth.Metadata["refresh_token"] != "refresh-start" {
 			t.Fatal("absolute millisecond expiry or omitted rotating fields were not preserved")
+		}
+		if want := time.Date(2029, 12, 31, 23, 55, 0, 0, time.UTC); !got.NextRefreshAfter.Equal(want) || !got.Auth.NextRefreshAfter.Equal(want) {
+			t.Fatalf("NextRefreshAfter = %v / %v, want %v", got.NextRefreshAfter, got.Auth.NextRefreshAfter, want)
 		}
 	})
 }
@@ -483,7 +499,7 @@ func TestInflightOldRefreshCannotPolluteNewLoginGeneration(t *testing.T) {
 	})
 }
 
-func TestRefreshCancellationDuringUpstreamDoesNotCacheResult(t *testing.T) {
+func TestRefreshCancellationDuringUpstreamKeepsRotatedResult(t *testing.T) {
 	s := workbuddy.New()
 	defer s.Close()
 	auth := refreshIdentity(t, "workbuddy", "", time.Hour)
@@ -492,18 +508,21 @@ func TestRefreshCancellationDuringUpstreamDoesNotCacheResult(t *testing.T) {
 	defer cancel()
 	h.onRefresh = func(httpRequest) ([]byte, error) {
 		cancel()
-		return success(map[string]any{"accessToken": "cancelled-access", "expiresIn": 3600})
+		return success(map[string]any{"accessToken": "cancelled-access", "refreshToken": "cancelled-refresh", "expiresIn": 3600})
 	}
-	_, err := invoke(s, ctx, "auth.refresh", refreshWire(auth), h.call)
-	if detail, ok := errors.AsType[*workbuddy.Error](err); !ok || detail.Code != "request_cancelled" || detail.HTTPStatus != 408 {
-		t.Fatalf("cancelled upstream refresh = %v", err)
+	result, err := invoke(s, ctx, "auth.refresh", refreshWire(auth), h.call)
+	if err != nil {
+		t.Fatalf("cancelled upstream refresh lost rotated result: %v", err)
+	}
+	if got := result.(workbuddy.RefreshResponse).Auth; got.Metadata["access_token"] != "cancelled-access" || got.Metadata["refresh_token"] != "cancelled-refresh" {
+		t.Fatalf("cancelled upstream refresh returned stale tokens: %+v", got.Metadata)
 	}
 	h.onRefresh = nil
-	result, err := invoke(s, context.Background(), "auth.refresh", refreshWire(auth), h.call)
+	result, err = invoke(s, context.Background(), "auth.refresh", refreshWire(auth), h.call)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if result.(workbuddy.RefreshResponse).Auth.Metadata["access_token"] != "access-next" || len(h.refreshes) != 2 || h.saves != 0 {
-		t.Fatal("cancelled refresh was cached or installed")
+	if result.(workbuddy.RefreshResponse).Auth.Metadata["access_token"] != "cancelled-access" || len(h.refreshes) != 1 || h.saves != 0 {
+		t.Fatal("cancelled refresh result was not cached without another upstream call")
 	}
 }

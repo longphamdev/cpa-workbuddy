@@ -5,12 +5,15 @@ import (
 	"errors"
 	"maps"
 	"strings"
+	"sync"
 	"time"
 )
 
 const (
 	refreshLead           = 5 * time.Minute
 	refreshResultLifetime = time.Minute
+	refreshRequestTimeout = 30 * time.Second
+	refreshIntervalMin    = 5 * time.Minute
 )
 
 type refreshRequest struct {
@@ -35,11 +38,63 @@ type tokenRotation struct {
 	sourceAccess string
 	next         credential
 	at           time.Time
+	persist      bool
+	saved        bool
 }
 
 type refreshAccount struct {
-	gate    chan struct{}
+	gate chan struct{}
+	// mu protects results and every field of its entries. It is only held for
+	// short map operations, never across network or host callbacks, so waiting
+	// for it cannot be blocked behind an in-flight refresh.
+	mu      sync.Mutex
 	results map[rotationKey]*tokenRotation
+}
+
+func (a *refreshAccount) lookupRotation(key rotationKey, stored credential) (tokenRotation, bool) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	for cachedKey, result := range a.results {
+		if result.persist && !result.saved {
+			if cachedKey.generation != key.generation {
+				delete(a.results, cachedKey)
+			}
+			continue
+		}
+		if time.Since(result.at) >= refreshResultLifetime {
+			delete(a.results, cachedKey)
+		}
+	}
+	cached := a.results[key]
+	if cached == nil {
+		return tokenRotation{}, false
+	}
+	if cached.sourceAccess == stored.AccessToken ||
+		(cached.next.AccessToken == stored.AccessToken && cached.next.RefreshToken == stored.RefreshToken) {
+		return *cached, true
+	}
+	return tokenRotation{}, false
+}
+
+func (a *refreshAccount) storeRotation(key rotationKey, rotation tokenRotation) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if existing := a.results[key]; existing != nil &&
+		existing.next.AccessToken == rotation.next.AccessToken &&
+		existing.next.RefreshToken == rotation.next.RefreshToken {
+		rotation.saved = existing.saved
+	}
+	a.results[key] = &rotation
+}
+
+func (a *refreshAccount) markSaved(stored credential) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	for _, result := range a.results {
+		if result.next.AccessToken == stored.AccessToken && result.next.RefreshToken == stored.RefreshToken {
+			result.saved = true
+		}
+	}
 }
 
 func checkedAuth(id, authProvider string, raw []byte, metadata map[string]any) (AuthData, error) {
@@ -123,14 +178,30 @@ func canAttemptRenew(stored credential) bool {
 // renew shares a short-lived upstream result only within the supplied account
 // and login generation. The host Manager owns installation and persistence.
 func (s *Service) renew(ctx context.Context, auth AuthData, callbackID string, call func(string, []byte) ([]byte, error)) (AuthData, error) {
-	nextAuth, _, _, err := s.renewAccount(ctx, auth, callbackID, call, false)
+	nextAuth, _, _, err := s.renewAccount(ctx, auth, callbackID, call, false, false)
+	return nextAuth, err
+}
+
+func (s *Service) renewForSave(ctx context.Context, auth AuthData, callbackID string, call func(string, []byte) ([]byte, error)) (AuthData, error) {
+	nextAuth, _, _, err := s.renewAccount(ctx, auth, callbackID, call, false, true)
 	return nextAuth, err
 }
 
 func (s *Service) renewWithDiscovery(ctx context.Context, auth AuthData, callbackID string, call func(string, []byte) ([]byte, error)) (ModelResponse, error) {
-	nextAuth, resp, discovered, err := s.renewAccount(ctx, auth, callbackID, call, true)
+	nextAuth, resp, discovered, err := s.renewAccount(ctx, auth, callbackID, call, true, false)
 	if err != nil {
-		return ModelResponse{}, err
+		if nextAuth.ID == "" {
+			return resp, err
+		}
+		// The token was already rotated upstream. Discovery success is not a
+		// credential condition: return the renewed AuthUpdate and keep the last
+		// good models instead of failing the RPC and discarding the token.
+		resp.Provider = provider
+		if len(resp.Models) == 0 {
+			resp.Models = s.snapshotModelInfos(nextAuth)
+		}
+		resp.AuthUpdate = nextAuth
+		return resp, nil
 	}
 	if !discovered {
 		resp, err = s.discoverModelsWithoutRenew(ctx, authModelRequest{
@@ -141,7 +212,17 @@ func (s *Service) renewWithDiscovery(ctx context.Context, auth AuthData, callbac
 			HostCallbackID: callbackID,
 		}, call)
 		if err != nil {
-			return ModelResponse{}, err
+			if nextAuth.ID == "" {
+				return ModelResponse{}, err
+			}
+			// A cached rotation is still a renewed token: keep the AuthUpdate and
+			// the last good models even if discovery was cancelled.
+			resp.Provider = provider
+			if len(resp.Models) == 0 {
+				resp.Models = s.snapshotModelInfos(nextAuth)
+			}
+			resp.AuthUpdate = nextAuth
+			return resp, nil
 		}
 		if resp.AuthUpdate.ID != "" {
 			nextAuth = resp.AuthUpdate
@@ -153,7 +234,7 @@ func (s *Service) renewWithDiscovery(ctx context.Context, auth AuthData, callbac
 	return resp, nil
 }
 
-func (s *Service) renewAccount(ctx context.Context, auth AuthData, callbackID string, call func(string, []byte) ([]byte, error), captureDiscovery bool) (AuthData, ModelResponse, bool, error) {
+func (s *Service) renewAccount(ctx context.Context, auth AuthData, callbackID string, call func(string, []byte) ([]byte, error), captureDiscovery, persist bool) (AuthData, ModelResponse, bool, error) {
 	s.mu.Lock()
 	if s.closed {
 		s.mu.Unlock()
@@ -181,14 +262,8 @@ func (s *Service) renewAccount(ctx context.Context, auth AuthData, callbackID st
 	if err != nil {
 		return AuthData{}, ModelResponse{}, false, err
 	}
-	for key, result := range account.results {
-		if time.Since(result.at) >= refreshResultLifetime {
-			delete(account.results, key)
-		}
-	}
 	key := rotationKey{stored.RefreshToken, stored.Generation}
-	if cached := account.results[key]; cached != nil &&
-		(cached.sourceAccess == stored.AccessToken || (cached.next.AccessToken == stored.AccessToken && cached.next.RefreshToken == stored.RefreshToken)) {
+	if cached, ok := account.lookupRotation(key, stored); ok {
 		nextAuth, err := rotatedAuth(auth, cached.next)
 		return nextAuth, ModelResponse{}, false, err
 	}
@@ -210,7 +285,9 @@ func (s *Service) renewAccount(ctx context.Context, auth AuthData, callbackID st
 	headers["X-Refresh-Token"] = []string{stored.RefreshToken}
 	headers["X-Auth-Refresh-Source"] = []string{"plugin"}
 	var token tokenData
-	if err := request(ctx, chosen, callbackID, call, "POST", "/v2/plugin/auth/token/refresh", headers, []byte("{}"), &token); err != nil {
+	refreshCtx, cancelRefresh := context.WithTimeout(context.WithoutCancel(ctx), refreshRequestTimeout)
+	defer cancelRefresh()
+	if err := request(refreshCtx, chosen, callbackID, call, "POST", "/v2/plugin/auth/token/refresh", headers, []byte("{}"), &token); err != nil {
 		return AuthData{}, ModelResponse{}, false, refreshFailure(err)
 	}
 	if !token.valid() {
@@ -232,11 +309,14 @@ func (s *Service) renewAccount(ctx context.Context, auth AuthData, callbackID st
 	if token.RefreshExpiresAt > 0 {
 		expiry := time.UnixMilli(token.RefreshExpiresAt).UTC()
 		next.RefreshExpiresAt = &expiry
+	} else if token.RefreshToken != "" && token.RefreshToken != stored.RefreshToken {
+		next.RefreshExpiresAt = nil
 	}
 	nextAuth, err := rotatedAuth(auth, next)
 	if err != nil {
 		return AuthData{}, ModelResponse{}, false, err
 	}
+	account.storeRotation(key, tokenRotation{sourceAccess: stored.AccessToken, next: next, at: time.Now(), persist: persist})
 	var resp ModelResponse
 	var discErr error
 	if captureDiscovery {
@@ -255,9 +335,9 @@ func (s *Service) renewAccount(ctx context.Context, auth AuthData, callbackID st
 	}
 	next, _, _, err = credentialFromJSON(nextAuth.StorageJSON)
 	if err != nil {
-		return AuthData{}, ModelResponse{}, false, err
+		return nextAuth, resp, captureDiscovery, nil
 	}
-	account.results[key] = &tokenRotation{sourceAccess: stored.AccessToken, next: next, at: time.Now()}
+	account.storeRotation(key, tokenRotation{sourceAccess: stored.AccessToken, next: next, at: time.Now(), persist: persist})
 	if captureDiscovery && discErr != nil {
 		return nextAuth, resp, true, discErr
 	}
@@ -278,4 +358,13 @@ func (s *Service) refresh(ctx context.Context, raw []byte, call func(string, []b
 		return RefreshResponse{}, err
 	}
 	return RefreshResponse{Auth: next, NextRefreshAfter: next.NextRefreshAfter}, nil
+}
+
+func (s *Service) markRotationSaved(authID string, stored credential) {
+	s.mu.Lock()
+	account := s.refreshes[authID]
+	s.mu.Unlock()
+	if account != nil {
+		account.markSaved(stored)
+	}
 }

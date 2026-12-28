@@ -3,6 +3,7 @@ package workbuddy
 import (
 	"context"
 	"crypto/rand"
+	"errors"
 	"fmt"
 	"math/big"
 	"slices"
@@ -19,6 +20,8 @@ type SchedulerStatus struct {
 	LastRunAt      *time.Time `json:"last_run_at,omitempty"`
 	LastRunSummary string     `json:"last_run_summary,omitempty"`
 	Running        bool       `json:"running"`
+	// UTCOffsetMinutes is the host's current UTC offset, used by AnchorTime.
+	UTCOffsetMinutes int `json:"utc_offset_minutes"`
 }
 
 // EnsureScheduler starts the lifecycle-owned daily scheduler once a host callback is bound.
@@ -61,6 +64,8 @@ func (s *Service) SchedulerSnapshot() SchedulerStatus {
 	st.Enabled = cfg.AutoCheckinEnabled
 	st.AnchorTime = cfg.AutoCheckinTime
 	st.JitterRange = "±3h"
+	_, offset := time.Now().Zone()
+	st.UTCOffsetMinutes = offset / 60
 	return st
 }
 
@@ -74,16 +79,11 @@ func (s *Service) wakeScheduler() {
 	}
 }
 
-type scheduledIdentityState struct {
-	windowDay     string
-	submissionDay string
-}
-
 func (s *Service) runSchedulerLoop() {
 	var completedDay string
 	var nextAllowed time.Time
-	// Retain completed or uncertain submissions across a replan.
-	handled := make(map[string]scheduledIdentityState)
+	// Accounts finished on a WorkBuddy day, kept across a replan.
+	handled := make(map[string]string)
 	for s.execCtx.Err() == nil {
 		cfg := s.Config()
 		if !cfg.AutoCheckinEnabled {
@@ -96,12 +96,7 @@ func (s *Service) runSchedulerLoop() {
 		}
 		if s.runScheduledWindow(window, cfg, handled, &nextAllowed) {
 			completedDay = window.day
-			today := time.Now().In(beijingLocation).Format(time.DateOnly)
-			for id, state := range handled {
-				if state.windowDay <= completedDay && state.submissionDay < today {
-					delete(handled, id)
-				}
-			}
+			clear(handled)
 		}
 	}
 }
@@ -151,27 +146,42 @@ const (
 	scheduledSkipped scheduledAccountOutcome = iota
 	scheduledUnavailable
 	scheduledRan
+	// scheduledNotSent means the attempt failed before any check-in was sent.
+	scheduledNotSent
 )
 
-func (s *Service) runScheduledWindow(window dailyWindow, cfg PluginConfig, handled map[string]scheduledIdentityState, nextAllowed *time.Time) (finished bool) {
+func (s *Service) runScheduledWindow(window dailyWindow, cfg PluginConfig, handled map[string]string, nextAllowed *time.Time) (finished bool) {
 	var slots []scheduledAccount
 	var results []DailyActionResult
 	var listErr error
 	var gap time.Duration
 	missed := 0
-	known := make(map[[2]string]struct{})
 	planned := make(map[[2]string]struct{})
+	resultAt := make(map[[2]string]int)
+	retries := make(map[[2]string]int)
+	progress := func() schedulerSummaryProgress {
+		p := schedulerSummaryProgress{total: len(planned), missed: missed}
+		for _, slot := range slots {
+			if _, tried := resultAt[scheduledCredentialKey(slot.entry)]; tried {
+				p.retrying++
+			} else {
+				p.pending++
+			}
+		}
+		return p
+	}
+	known := make(map[[2]string]struct{})
 	nextPoll := window.start
 	defer func() {
 		if s.execCtx.Err() == nil && (finished || len(results) > 0) {
-			s.finishScheduledWindow(s.currentHostCall(), results, len(planned), len(slots), missed, listErr)
+			s.finishScheduledWindow(s.currentHostCall(), results, progress(), listErr)
 		}
 	}()
 
 	for s.execCtx.Err() == nil && s.sameSchedule(cfg) {
 		now := time.Now()
 		if !now.Before(window.end) {
-			missed = len(slots)
+			missed = progress().pending
 			slots = nil
 			return s.sameSchedule(cfg)
 		}
@@ -214,13 +224,26 @@ func (s *Service) runScheduledWindow(window dailyWindow, cfg PluginConfig, handl
 					slot := slots[0]
 					slots = slots[1:]
 					res, outcome := s.executeScheduledAccount(s.currentHostCall(), slot.entry, window, cfg, handled)
-					if outcome == scheduledUnavailable {
-						delete(known, scheduledCredentialKey(slot.entry))
+					key := scheduledCredentialKey(slot.entry)
+					switch outcome {
+					case scheduledUnavailable:
+						delete(known, key)
+					case scheduledNotSent:
+						now = time.Now()
+						if delay := scheduledRetryDelay(retries[key], window.end.Sub(now)); delay > 0 {
+							retries[key]++
+							slots = append(slots, scheduledAccount{entry: slot.entry, at: now.Add(delay)})
+							slices.SortStableFunc(slots, func(a, b scheduledAccount) int { return a.at.Compare(b.at) })
+						}
 					}
-					if outcome == scheduledRan || res.Outcome != "" {
-						results = append(results, res)
-						progress := schedulerSummaryProgress{total: len(planned), pending: len(slots)}
-						if err := s.recordSchedulerLastRun(time.Now(), summarizeDailyResults(results, nil, progress)); err != nil {
+					if res.Outcome != "" {
+						if at, tried := resultAt[key]; tried {
+							results[at] = res
+						} else {
+							resultAt[key] = len(results)
+							results = append(results, res)
+						}
+						if err := s.recordSchedulerLastRun(time.Now(), summarizeDailyResults(results, nil, progress())); err != nil {
 							emitHostLog(s.currentHostCall(), "", "warn", "WorkBuddy daily scheduled check-in state save failed", map[string]any{"error": err.Error()})
 						}
 						// Even overdue slots must not fire immediately after one another.
@@ -242,12 +265,12 @@ func scheduledCredentialKey(entry hostAuthEntry) [2]string {
 	return [2]string{entry.AuthIndex, entry.ID}
 }
 
-func (s *Service) executeScheduledAccount(call func(string, []byte) ([]byte, error), entry hostAuthEntry, window dailyWindow, cfg PluginConfig, handled map[string]scheduledIdentityState) (DailyActionResult, scheduledAccountOutcome) {
+func (s *Service) executeScheduledAccount(call func(string, []byte) ([]byte, error), entry hostAuthEntry, window dailyWindow, cfg PluginConfig, handled map[string]string) (DailyActionResult, scheduledAccountOutcome) {
 	// Recheck eligibility using host state: an account can be disabled,
 	// removed or replaced while its slot is pending.
 	enabled, err := hostAuthStillEnabled(call, entry)
 	if err != nil {
-		return dailyActionLoadFailure(entry, err), scheduledRan
+		return dailyActionLoadFailure(entry, err), scheduledNotSent
 	}
 	if !enabled {
 		return DailyActionResult{}, scheduledUnavailable
@@ -257,11 +280,9 @@ func (s *Service) executeScheduledAccount(call func(string, []byte) ([]byte, err
 	}
 	rec, err := hostAuthGet(call, entry.AuthIndex)
 	if err != nil {
-		return dailyActionLoadFailure(entry, err), scheduledRan
+		return dailyActionLoadFailure(entry, err), scheduledNotSent
 	}
-	state := handled[rec.Auth.ID]
-	today := time.Now().In(beijingLocation).Format(time.DateOnly)
-	if rec.Auth.Disabled || state.windowDay >= window.day || state.submissionDay == today || !s.sameSchedule(cfg) || s.execCtx.Err() != nil || time.Now().After(window.end) {
+	if rec.Auth.Disabled || handled[rec.Auth.ID] == window.day || !s.sameSchedule(cfg) || s.execCtx.Err() != nil || time.Now().After(window.end) {
 		return DailyActionResult{}, scheduledSkipped
 	}
 
@@ -285,8 +306,8 @@ func (s *Service) executeScheduledAccount(call func(string, []byte) ([]byte, err
 		}
 		return call(method, raw)
 	}
-	unavailable := false
-	submit := &scheduledSubmission{before: func() error {
+	unavailable, alreadySent := false, false
+	submit := &checkinSubmission{automatic: true, before: func() error {
 		if !canSend() {
 			return context.Canceled
 		}
@@ -301,32 +322,31 @@ func (s *Service) executeScheduledAccount(call func(string, []byte) ([]byte, err
 		if !canSend() {
 			return context.Canceled
 		}
-		return nil
-	}}
+		_, err = s.reserveSubmission(rec.Auth.ID, true)
+		alreadySent = errors.Is(err, errAlreadySubmitted)
+		return err
+	}, refused: func() { s.releaseRefusedSubmission(call, "", rec.Auth.ID) }}
 	rec, err = s.ensureFreshCredential(ctx, "", guardedCall, rec)
 	if err != nil {
-		return dailyActionLoadFailure(entry, err), scheduledRan
+		return dailyActionLoadFailure(entry, err), scheduledNotSent
 	}
-	res := s.runAccountCheckinRecord(context.WithValue(ctx, scheduledSubmissionKey{}, submit), "", guardedCall, rec)
+	res := s.runAccountCheckinRecord(context.WithValue(ctx, checkinSubmissionKey{}, submit), "", guardedCall, rec)
 	confirmed := res.Outcome == "claimed" || res.Outcome == "done"
-	if confirmed || submit.uncertain {
-		state := scheduledIdentityState{windowDay: window.day}
-		// Use submission date, not response date: a synchronous host call
-		// can return after a deadline or after midnight.
-		if !submit.startedAt.IsZero() {
-			state.submissionDay = submit.startedAt.In(beijingLocation).Format(time.DateOnly)
-		}
-		handled[rec.Auth.ID] = state
+	if confirmed || submit.uncertain || alreadySent {
+		handled[rec.Auth.ID] = window.day
 	}
 	if unavailable {
 		return res, scheduledUnavailable
 	}
+	if res.Outcome == "failed" && !submit.sent && !alreadySent {
+		return res, scheduledNotSent
+	}
 	return res, scheduledRan
 }
 
-func (s *Service) finishScheduledWindow(call func(string, []byte) ([]byte, error), results []DailyActionResult, total, pending, missed int, err error) {
+func (s *Service) finishScheduledWindow(call func(string, []byte) ([]byte, error), results []DailyActionResult, progress schedulerSummaryProgress, err error) {
 	finishedAt := time.Now().UTC()
-	summary := summarizeDailyResults(results, err, schedulerSummaryProgress{total: total, pending: pending, missed: missed})
+	summary := summarizeDailyResults(results, err, progress)
 	recordAt := finishedAt
 	if len(results) > 0 {
 		// The last execution already stamped LastRunAt; keep the actual run time
@@ -340,7 +360,7 @@ func (s *Service) finishScheduledWindow(call func(string, []byte) ([]byte, error
 	emitHostLog(call, "", "info", "WorkBuddy daily scheduled check-in finished", map[string]any{
 		"summary": summary,
 		"count":   len(results),
-		"missed":  missed,
+		"missed":  progress.missed,
 	})
 }
 
@@ -364,6 +384,8 @@ type schedulerSummaryProgress struct {
 	total   int
 	pending int
 	missed  int
+	// retrying accounts have a failed result and another attempt planned.
+	retrying int
 }
 
 type dailyResultCounts struct {
@@ -401,23 +423,23 @@ func countDailyResults(results []DailyActionResult) dailyResultCounts {
 
 func formatDailyCounts(counts dailyResultCounts) string {
 	parts := []string{
-		fmt.Sprintf("新签到 %d", counts.claimed),
-		fmt.Sprintf("已签到 %d", counts.done),
-		fmt.Sprintf("失败 %d", counts.failed),
+		fmt.Sprintf("New check-ins: %d", counts.claimed),
+		fmt.Sprintf("Already checked in: %d", counts.done),
+		fmt.Sprintf("Failed: %d", counts.failed),
 	}
 	if counts.inactive > 0 {
-		parts = append(parts, fmt.Sprintf("活动未开启 %d", counts.inactive))
+		parts = append(parts, fmt.Sprintf("Inactive: %d", counts.inactive))
 	}
 	if counts.ineligible > 0 {
-		parts = append(parts, fmt.Sprintf("不可用 %d", counts.ineligible))
+		parts = append(parts, fmt.Sprintf("Ineligible: %d", counts.ineligible))
 	}
 	if counts.pending > 0 {
-		parts = append(parts, fmt.Sprintf("待签到 %d", counts.pending))
+		parts = append(parts, fmt.Sprintf("Not checked in: %d", counts.pending))
 	}
 	if counts.other > 0 {
-		parts = append(parts, fmt.Sprintf("其他 %d", counts.other))
+		parts = append(parts, fmt.Sprintf("Other: %d", counts.other))
 	}
-	return strings.Join(parts, "，")
+	return strings.Join(parts, ", ")
 }
 
 func summarizeDailyResults(results []DailyActionResult, err error, progress schedulerSummaryProgress) string {
@@ -432,29 +454,35 @@ func summarizeDailyResults(results []DailyActionResult, err error, progress sche
 	switch {
 	case total == 0 && len(results) == 0:
 		if err != nil {
-			return "执行失败: " + err.Error()
+			return "Run failed: " + err.Error()
 		}
-		return "无可用账号"
-	case pending > 0:
-		summary = fmt.Sprintf("窗口进行中：已处理 %d/%d 个账号（%s", processed, total, formatDailyCounts(counts))
+		return "No accounts available"
+	case pending > 0 || progress.retrying > 0:
+		summary = fmt.Sprintf("Window open: Processed %d/%d (%s", processed, total, formatDailyCounts(counts))
 		if skipped > 0 {
-			summary += fmt.Sprintf("，跳过 %d", skipped)
+			summary += fmt.Sprintf(", Skipped: %d", skipped)
 		}
-		summary += fmt.Sprintf("），待执行 %d", pending)
+		summary += ")"
+		if pending > 0 {
+			summary += fmt.Sprintf(", Pending: %d", pending)
+		}
+		if progress.retrying > 0 {
+			summary += fmt.Sprintf(", Retrying: %d", progress.retrying)
+		}
 	case missed > 0 && len(results) == 0 && skipped == 0:
-		summary = fmt.Sprintf("窗口已结束：共 %d 个账号均未执行", total)
+		summary = fmt.Sprintf("Window closed: Accounts: %d; none processed", total)
 	default:
 		parts := []string{formatDailyCounts(counts)}
 		if skipped > 0 {
-			parts = append(parts, fmt.Sprintf("跳过 %d", skipped))
+			parts = append(parts, fmt.Sprintf("Skipped: %d", skipped))
 		}
 		if missed > 0 {
-			parts = append(parts, fmt.Sprintf("未执行 %d", missed))
+			parts = append(parts, fmt.Sprintf("Missed: %d", missed))
 		}
-		summary = fmt.Sprintf("共 %d 个账号：%s", total, strings.Join(parts, "，"))
+		summary = fmt.Sprintf("Accounts: %d. %s", total, strings.Join(parts, ", "))
 	}
 	if err != nil {
-		summary += "；最后一次检查账号失败: " + err.Error()
+		summary += "; Last account check failed: " + err.Error()
 	}
 	return summary
 }

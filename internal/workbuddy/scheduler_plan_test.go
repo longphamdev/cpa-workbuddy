@@ -65,16 +65,16 @@ func TestSingleAccountCanUseBothWindowBounds(t *testing.T) {
 	}
 }
 
-func TestNextDailyWindowUsesAnchorDateAcrossMidnight(t *testing.T) {
+func TestNextDailyWindowStaysInsideOneWorkBuddyDay(t *testing.T) {
 	loc := time.FixedZone("UTC+8", 8*3600)
 	now := time.Date(2026, 11, 29, 0, 30, 0, 0, loc)
 	for _, tc := range []struct {
 		anchor, finished, wantDay string
 		wantStart, wantEnd        time.Time
 	}{
-		{"23:00", "", "2026-11-28", now.Add(-4*time.Hour - 30*time.Minute), now.Add(90 * time.Minute)},
-		{"23:00", "2026-11-28", "2026-11-29", now.Add(19*time.Hour + 30*time.Minute), now.Add(25*time.Hour + 30*time.Minute)},
-		{"00:00", "", "2026-11-29", now.Add(-3*time.Hour - 30*time.Minute), now.Add(2*time.Hour + 30*time.Minute)},
+		{"23:00", "", "2026-11-29", now.Add(19*time.Hour + 30*time.Minute), now.Add(23*time.Hour + 25*time.Minute)},
+		{"23:00", "2026-11-29", "2026-11-30", now.Add(43*time.Hour + 30*time.Minute), now.Add(47*time.Hour + 25*time.Minute)},
+		{"00:00", "", "2026-11-29", now.Add(-25 * time.Minute), now.Add(2*time.Hour + 30*time.Minute)},
 	} {
 		w := nextDailyWindow(now, tc.anchor, tc.finished)
 		if w.day != tc.wantDay || !w.start.Equal(tc.wantStart) || !w.end.Equal(tc.wantEnd) {
@@ -89,7 +89,33 @@ func TestNextDailyWindowUsesAnchorDateAcrossMidnight(t *testing.T) {
 	now = time.Date(2026, 3, 7, 15, 0, 0, 0, newYork)
 	w := nextDailyWindow(now, "09:00", "")
 	want := time.Date(2026, 3, 8, 6, 0, 0, 0, newYork)
-	if !w.start.Equal(want) || w.end.Sub(w.start) != 6*time.Hour {
-		t.Errorf("DST rollover: got %+v, want six-hour window starting at %v", w, want)
+	if !w.start.Equal(want) || !w.end.Equal(want.Add(5*time.Hour+55*time.Minute)) {
+		t.Errorf("DST rollover: got %+v, want a window from %v to 23:55 UTC+8", w, want)
+	}
+}
+
+func TestEveryWorkBuddyDayGetsOneWindow(t *testing.T) {
+	for _, zone := range []string{"Asia/Ho_Chi_Minh", "Asia/Shanghai", "Asia/Kolkata", "UTC", "Europe/Berlin", "America/New_York", "America/Los_Angeles", "Pacific/Auckland", "Pacific/Kiritimati", "Australia/Lord_Howe"} {
+		loc, err := time.LoadLocation(zone)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, anchor := range []string{"00:00", "01:30", "02:30", "09:00", "11:00", "12:00", "17:00", "22:00", "23:00", "23:59"} {
+			day := time.Date(2026, 1, 1, 0, 0, 0, 0, beijingLocation)
+			now, completed := day.In(loc), "2025-12-31"
+			for range 400 {
+				w := nextDailyWindow(now, anchor, completed)
+				if w.day != day.Format(time.DateOnly) || w.start.Before(day.Add(5*time.Minute)) || w.end.After(day.Add(24*time.Hour-5*time.Minute)) || w.end.Sub(w.start) < 90*time.Minute {
+					t.Fatalf("%s %s: got %+v, want a window inside %v (UTC+8)", zone, anchor, w, day)
+				}
+				completed, now, day = w.day, w.end, day.AddDate(0, 0, 1)
+			}
+		}
+	}
+	// The default schedule on a UTC+7 host is unchanged: 06:00 to 12:00.
+	host := time.FixedZone("UTC+7", 7*3600)
+	w := nextDailyWindow(time.Date(2026, 12, 28, 1, 0, 0, 0, host), "09:00", "")
+	if !w.start.Equal(time.Date(2026, 12, 28, 6, 0, 0, 0, host)) || !w.end.Equal(time.Date(2026, 12, 28, 12, 0, 0, 0, host)) {
+		t.Errorf("UTC+7 default window: %+v", w)
 	}
 }

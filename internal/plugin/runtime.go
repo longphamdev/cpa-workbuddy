@@ -10,7 +10,6 @@ import (
 	"net/http"
 	"strconv"
 	"sync"
-	"time"
 
 	workbuddy "cpa-workbuddy"
 	protocol "cpa-workbuddy/internal/workbuddy"
@@ -251,7 +250,7 @@ func (r *Runtime) Handle(method string, raw []byte) []byte {
 					{
 						Path:        PanelResourcePath,
 						Menu:        "WorkBuddy",
-						Description: "WorkBuddy 每日签到、配额查看与模型前缀控制面板",
+						Description: "WorkBuddy Control Panel for daily check-ins, quota monitoring, and model prefixes",
 					},
 				},
 			})
@@ -286,10 +285,7 @@ func (r *Runtime) Handle(method string, raw []byte) []byte {
 		r.mu.Lock()
 		r.active.Done()
 		if err != nil {
-			if detail, ok := errors.AsType[*protocol.Error](err); ok {
-				return Failure(detail.Code, detail.Message, detail.HTTPStatus)
-			}
-			return Failure("request_failed", err.Error(), 502)
+			return managementFailure(err)
 		}
 		return success(managementResponse{
 			StatusCode: res.StatusCode,
@@ -299,6 +295,13 @@ func (r *Runtime) Handle(method string, raw []byte) []byte {
 	default:
 		return Failure("unknown_method", "unsupported method: "+method, 404)
 	}
+}
+
+// Quiesced reports whether the host has quiesced this instance without shutting it down.
+func (r *Runtime) Quiesced() bool {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.quiesced && !r.closed
 }
 
 // Shutdown is idempotent and closes this instance to future RPC work.
@@ -318,14 +321,7 @@ func (r *Runtime) handleAuth(ctx context.Context, method string, raw []byte) []b
 	if err != nil {
 		if detail, ok := errors.AsType[*protocol.Error](err); ok {
 			var retry json.Number
-			if seconds, parseErr := strconv.ParseUint(detail.RetryAfter, 10, 64); parseErr == nil {
-				retry = json.Number(strconv.FormatUint(seconds, 10))
-			} else if deadline, parseErr := http.ParseTime(detail.RetryAfter); parseErr == nil {
-				delay := max(time.Until(deadline), 0)
-				seconds := int64(delay / time.Second)
-				if delay%time.Second != 0 {
-					seconds++
-				}
+			if seconds, ok := detail.RetryAfterSeconds(); ok {
 				retry = json.Number(strconv.FormatInt(seconds, 10))
 			}
 			return marshal(envelope{Error: &rpcError{Code: detail.Code, Message: detail.Message, HTTPStatus: detail.HTTPStatus, UpstreamCode: detail.UpstreamCode, RetryAfterSeconds: retry, CredentialScoped: detail.CredentialScoped}})
@@ -333,6 +329,41 @@ func (r *Runtime) handleAuth(ctx context.Context, method string, raw []byte) []b
 		return Failure("request_failed", "WorkBuddy request failed", 502)
 	}
 	return success(result)
+}
+
+// managementFailure reports a failed operation as an ordinary HTTP response.
+// CPA replaces a failed envelope with a fixed 502 text, which would hide the
+// reason from the panel.
+func managementFailure(err error) []byte {
+	detail, ok := errors.AsType[*protocol.Error](err)
+	if !ok {
+		detail = &protocol.Error{Code: "request_failed", Message: err.Error(), HTTPStatus: http.StatusBadGateway}
+	}
+	if detail.Code == "route_not_found" {
+		return Failure(detail.Code, detail.Message, detail.HTTPStatus)
+	}
+	status := detail.HTTPStatus
+	// To a browser, 401 means the CPA Management Key was refused. Here it is
+	// the WorkBuddy account that needs attention.
+	if status < 400 || status > 599 || status == http.StatusUnauthorized {
+		status = http.StatusBadGateway
+	}
+	body, err := json.Marshal(struct {
+		Error   string `json:"error"`
+		Message string `json:"message"`
+		Status  int    `json:"status"`
+	}{detail.Code, detail.Message, detail.HTTPStatus})
+	if err != nil {
+		return Failure("internal_error", err.Error(), 500)
+	}
+	return success(managementResponse{
+		StatusCode: status,
+		Headers: map[string][]string{
+			"Content-Type":  {"application/json; charset=utf-8"},
+			"Cache-Control": {"no-store"},
+		},
+		Body: body,
+	})
 }
 
 // Failure is also used at the C boundary, where invalid pointers/lengths must be

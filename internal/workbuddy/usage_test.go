@@ -29,7 +29,7 @@ func TestExtractTokenUsageFromPayload(t *testing.T) {
 		if !ok {
 			t.Fatal("expected usage to be extracted")
 		}
-		if u.InputTokens != 80 || u.OutputTokens != 30 || u.TotalTokens != 110 || u.CachedTokens != 10 {
+		if u.InputTokens != 90 || u.OutputTokens != 30 || u.TotalTokens != 120 || u.CachedTokens != 10 {
 			t.Fatalf("unexpected usage: %+v", u)
 		}
 	})
@@ -51,7 +51,7 @@ func TestExtractTokenUsageFromPayload(t *testing.T) {
 		if !ok {
 			t.Fatal("expected usage to be extracted from translated Claude SSE")
 		}
-		if u.InputTokens != 80 || u.OutputTokens != 30 || u.TotalTokens != 110 || u.CachedTokens != 10 {
+		if u.InputTokens != 90 || u.OutputTokens != 30 || u.TotalTokens != 120 || u.CachedTokens != 10 {
 			t.Fatalf("unexpected usage: %+v", u)
 		}
 	})
@@ -62,7 +62,7 @@ func TestExtractTokenUsageFromPayload(t *testing.T) {
 		if !ok {
 			t.Fatal("expected usage to be extracted from translated Claude SSE with id and retry")
 		}
-		if u.InputTokens != 80 || u.OutputTokens != 30 || u.TotalTokens != 110 || u.CachedTokens != 10 {
+		if u.InputTokens != 90 || u.OutputTokens != 30 || u.TotalTokens != 120 || u.CachedTokens != 10 {
 			t.Fatalf("unexpected usage: %+v", u)
 		}
 	})
@@ -135,7 +135,9 @@ func TestUsageTrackerRecordSnapshotAndReset(t *testing.T) {
 		t.Fatalf("expected newest-first events, got %+v", events)
 	}
 
-	tr.reset()
+	if err := tr.reset(); err != nil {
+		t.Fatal(err)
+	}
 	models, accounts, events = tr.snapshot()
 	if len(models) != 0 || len(accounts) != 0 || len(events) != 0 {
 		t.Fatalf("expected empty snapshot after reset, got models=%d accounts=%d events=%d", len(models), len(accounts), len(events))

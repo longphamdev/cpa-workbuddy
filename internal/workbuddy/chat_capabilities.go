@@ -9,7 +9,7 @@ import (
 // accountChatModel reads only the selected identity's successful discovery.
 // Global registry metadata cannot authorize another account's input capability.
 func accountChatModel(stored credential, authID, modelID string) *CatalogModel {
-	if stored.ModelDiscoveryFailure != "" || !validModelSnapshot(stored.ModelSnapshot, authID, stored.Site) {
+	if !validModelSnapshot(stored.ModelSnapshot, authID, stored.Site) {
 		return nil
 	}
 	for i := range stored.ModelSnapshot.Models {
@@ -24,15 +24,19 @@ func accountChatModel(stored credential, authID, modelID string) *CatalogModel {
 // level and, when no explicit level was named, applies the account default.
 // The normalized profile is written back in place.
 func applyChatEffort(body map[string]json.RawMessage, model *CatalogModel) error {
-	invalid := func() error {
-		return failure("invalid_request", "Chat reasoning effort must name one supported account model level", 400)
-	}
 	result, err := normalizeChatEffort(body, model)
 	if err != nil {
 		return err
 	}
 	if result.named {
 		return nil
+	}
+	return applyChatDefaultEffort(body, model)
+}
+
+func applyChatDefaultEffort(body map[string]json.RawMessage, model *CatalogModel) error {
+	invalid := func() error {
+		return failure("invalid_request", "Chat reasoning effort must name one supported account model level", 400)
 	}
 	if model == nil || model.DefaultEffort == "" || !slices.Contains(model.Efforts, model.DefaultEffort) {
 		return nil

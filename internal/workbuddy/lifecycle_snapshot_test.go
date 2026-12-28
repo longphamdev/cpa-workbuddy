@@ -46,6 +46,9 @@ func TestLoginCatalogCheckpointRestoresDuringDirectoryOutage(t *testing.T) {
 				if method == "host.log" {
 					return []byte(`{"ok":true,"result":{}}`), nil
 				}
+				if method == "host.http.operation_open" {
+					return nil, errors.New("unsupported")
+				}
 				if method != "host.http.do" {
 					t.Fatalf("credential lifecycle mutated host state through %s", method)
 				}
@@ -100,6 +103,9 @@ func TestLoginCatalogCheckpointRestoresDuringDirectoryOutage(t *testing.T) {
 			result, err := invoke(restarted, context.Background(), "model.for_auth", refreshWire(restored), func(method string, _ []byte) ([]byte, error) {
 				if method == "host.log" {
 					return []byte(`{"ok":true,"result":{}}`), nil
+				}
+				if method == "host.http.operation_open" {
+					return nil, errors.New("unsupported")
 				}
 				if method != "host.http.do" {
 					t.Fatalf("directory outage invoked %s", method)

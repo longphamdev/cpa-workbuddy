@@ -234,12 +234,18 @@ func TestServiceLifecyclePreservesCallerCancellation(t *testing.T) {
 					synctest.Wait()
 					releaseOnce.Do(func() { close(release) })
 					got := <-result
-					if method == "auth.login.poll" {
+					switch method {
+					case "auth.login.poll":
 						value, ok := got.value.(workbuddy.PollResponse)
 						if got.err != nil || !ok || value.Status != "error" || value.Auth.Provider != "" {
 							t.Fatalf("cancelled poll = %#v, %v; want session error without credentials", got.value, got.err)
 						}
-					} else {
+					case "auth.refresh":
+						value, ok := got.value.(workbuddy.RefreshResponse)
+						if got.err != nil || !ok || value.Auth.Metadata["access_token"] != "access-next" {
+							t.Fatalf("cancelled %s = %#v, %v; want rotated auth preserved", method, got.value, got.err)
+						}
+					default:
 						var detail *workbuddy.Error
 						if !errors.As(got.err, &detail) || detail.HTTPStatus != 408 {
 							t.Fatalf("cancelled %s = %v; want cancellation/408", method, got.err)

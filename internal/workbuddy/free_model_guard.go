@@ -42,7 +42,7 @@ func cloneModelSnapshotForGuard(snap *modelSnapshot) *modelSnapshot {
 
 func newFreeGuardAccount(authID, siteID string, stored credential) (freeGuardAccount, bool) {
 	authID = strings.TrimSpace(authID)
-	if authID == "" || stored.ModelDiscoveryFailure != "" || !validModelSnapshot(stored.ModelSnapshot, authID, siteID) {
+	if authID == "" || !validModelSnapshot(stored.ModelSnapshot, authID, siteID) {
 		return freeGuardAccount{}, false
 	}
 	return freeGuardAccount{
@@ -64,7 +64,8 @@ func (s *Service) recordFreeGuardAccount(authID, siteID string, stored credentia
 	s.freeGuardMu.Lock()
 	defer s.freeGuardMu.Unlock()
 	if !ok {
-		delete(s.freeGuardAccounts, authID)
+		// Keep the last good snapshot when a catalogue refresh fails or lacks
+		// data; a bad reply must not remove the account's free history.
 		return
 	}
 	if s.freeGuardAccounts == nil {
@@ -101,9 +102,6 @@ func (s *Service) ensureFreeGuardHydrated(call func(string, []byte) ([]byte, err
 	}
 	loaded := make(map[string]freeGuardAccount, len(entries))
 	for _, entry := range entries {
-		if entry.Disabled {
-			continue
-		}
 		rec, rErr := hostAuthGet(call, entry.AuthIndex)
 		if rErr != nil {
 			continue
@@ -130,7 +128,7 @@ func freeGuardCrossSite(chosen site, rawModel string, cfg PluginConfig) bool {
 }
 
 func accountBlocksRequestedModel(stored credential, authID, requestedModel string, cfg PluginConfig) bool {
-	if stored.ModelDiscoveryFailure != "" || !validModelSnapshot(stored.ModelSnapshot, authID, stored.Site) {
+	if !validModelSnapshot(stored.ModelSnapshot, authID, stored.Site) {
 		return false
 	}
 	history := stored.ModelSnapshot.FreeHistory
@@ -151,11 +149,38 @@ func accountBlocksRequestedModel(stored credential, authID, requestedModel strin
 
 func (s *Service) peerBlocksRequestedModel(authID string, chosen site, rawModel, requestedModel string, cfg PluginConfig, call func(string, []byte) ([]byte, error)) bool {
 	s.ensureFreeGuardHydrated(call)
+	disabled := make(map[string]bool)
+	if entries, err := hostAuthList(call); err == nil {
+		present := make(map[string]bool, len(entries)*2)
+		for _, entry := range entries {
+			id := strings.TrimSpace(entry.ID)
+			idx := strings.TrimSpace(entry.AuthIndex)
+			if id != "" {
+				present[id] = true
+				if entry.Disabled {
+					disabled[id] = true
+				}
+			}
+			if idx != "" {
+				present[idx] = true
+				if entry.Disabled {
+					disabled[idx] = true
+				}
+			}
+		}
+		s.freeGuardMu.Lock()
+		for peerID := range s.freeGuardAccounts {
+			if !present[peerID] {
+				delete(s.freeGuardAccounts, peerID)
+			}
+		}
+		s.freeGuardMu.Unlock()
+	}
 	crossSite := freeGuardCrossSite(chosen, rawModel, cfg)
 	s.freeGuardMu.Lock()
 	defer s.freeGuardMu.Unlock()
 	for peerID, peer := range s.freeGuardAccounts {
-		if peerID == authID || (!crossSite && peer.siteID != chosen.id) {
+		if peerID == authID || disabled[peerID] || (!crossSite && peer.siteID != chosen.id) {
 			continue
 		}
 		if accountBlocksRequestedModel(peer.stored, peerID, requestedModel, cfg) {
@@ -226,8 +251,7 @@ func mergeBlockedModels(lists [][]BlockedModel) []BlockedModel {
 }
 
 func freeBlockedModels(stored credential, authID, siteID string, exposed []CatalogModel, cfg PluginConfig) []BlockedModel {
-	if !cfg.BlockPaidAfterFree || stored.ModelDiscoveryFailure != "" ||
-		!validModelSnapshot(stored.ModelSnapshot, authID, siteID) {
+	if !cfg.BlockPaidAfterFree || !validModelSnapshot(stored.ModelSnapshot, authID, siteID) {
 		return nil
 	}
 	history := stored.ModelSnapshot.FreeHistory

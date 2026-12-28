@@ -4,6 +4,8 @@ import (
 	"bytes"
 	"encoding/json"
 	"errors"
+	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
 	"strings"
@@ -18,7 +20,15 @@ type schedulerStateFile struct {
 	Version        int        `json:"version"`
 	LastRunAt      *time.Time `json:"last_run_at,omitempty"`
 	LastRunSummary string     `json:"last_run_summary,omitempty"`
+	// Submissions maps an account ID to the last WorkBuddy day (UTC+8) on which
+	// a check-in was sent for it. v0.2.3 ignores this field.
+	Submissions map[string]string `json:"submissions,omitempty"`
 }
+
+// allAccounts blocks every account for a day whose submissions are unknown.
+const allAccounts = "*"
+
+var errAlreadySubmitted = errors.New("a check-in may already have been sent today and its result is unknown, so it was not sent again")
 
 // DefaultSchedulerStatePath returns the standalone JSON scheduler state file path.
 func DefaultSchedulerStatePath() string {
@@ -78,6 +88,11 @@ func saveSchedulerState(path string, state schedulerStateFile) error {
 		_ = tmp.Close()
 		return err
 	}
+	// A sent check-in must still be on record after a crash.
+	if err := tmp.Sync(); err != nil {
+		_ = tmp.Close()
+		return err
+	}
 	if err := tmp.Close(); err != nil {
 		return err
 	}
@@ -97,7 +112,59 @@ func (s *Service) recordSchedulerLastRun(at time.Time, summary string) error {
 		s.schedState.LastRunAt = &t
 	}
 	s.schedState.LastRunSummary = summary
-	state := schedulerStateFile{Version: 1, LastRunSummary: summary}
+	s.schedMu.Unlock()
+	return s.persistSchedulerState()
+}
+
+// reserveSubmission records that a check-in is about to be sent. An automatic
+// check-in is refused if one was already sent for the account on the same
+// WorkBuddy day, or if the record cannot be saved: without it a restart could
+// send a second one. A manual check-in always goes ahead. first reports whether
+// this is the account's first submission of the day.
+func (s *Service) reserveSubmission(authID string, automatic bool) (first bool, err error) {
+	day := workBuddyDay(time.Now())
+	s.schedMu.Lock()
+	first = s.submissions[authID] != day
+	if automatic && (!first || s.submissions[allAccounts] == day) {
+		s.schedMu.Unlock()
+		return false, errAlreadySubmitted
+	}
+	maps.DeleteFunc(s.submissions, func(_, sent string) bool { return sent < day })
+	if s.submissions == nil {
+		s.submissions = make(map[string]string)
+	}
+	s.submissions[authID] = day
+	s.schedMu.Unlock()
+	if err := s.persistSchedulerState(); err != nil {
+		if automatic {
+			s.forgetSubmission(authID)
+		}
+		return first, fmt.Errorf("cannot record the check-in in the scheduler state file: %w", err)
+	}
+	return first, nil
+}
+
+func (s *Service) forgetSubmission(authID string) {
+	s.schedMu.Lock()
+	defer s.schedMu.Unlock()
+	delete(s.submissions, authID)
+}
+
+// releaseSubmission drops a reservation after WorkBuddy explicitly refused the check-in.
+func (s *Service) releaseSubmission(authID string) error {
+	s.forgetSubmission(authID)
+	return s.persistSchedulerState()
+}
+
+// persistSchedulerState saves one snapshot at a time, so an older snapshot can
+// never replace a newer one.
+func (s *Service) persistSchedulerState() error {
+	s.schedSaveMu.Lock()
+	defer s.schedSaveMu.Unlock()
+	s.schedMu.Lock()
+	state := schedulerStateFile{
+		Version: 1, LastRunSummary: s.schedState.LastRunSummary, Submissions: maps.Clone(s.submissions),
+	}
 	if s.schedState.LastRunAt != nil {
 		t := *s.schedState.LastRunAt
 		state.LastRunAt = &t

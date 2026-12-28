@@ -26,7 +26,7 @@ type chatChoice struct {
 
 // consumeChatStream translates the upstream SSE stream without retaining its
 // transport chunks. A terminal read may still contain the final event bytes.
-func consumeChatStream(read func() ([]byte, bool, error), model string, toolNames map[string]string, emit func([]byte) error) ([]byte, error) {
+func consumeChatStream(read func() ([]byte, bool, error), model string, tools chatToolPolicy, emit func([]byte) error) ([]byte, error) {
 	choices := make(map[int]*chatChoice)
 	top := make(map[string]json.RawMessage)
 	modelJSON, err := json.Marshal(model)
@@ -86,13 +86,14 @@ func consumeChatStream(read func() ([]byte, bool, error), model string, toolName
 			if chatClientRejected(chunk) {
 				return failure("upstream_client_version_rejected", "WorkBuddy client version rejected", 502)
 			}
-			return failure("upstream_stream_error", "WorkBuddy chat stream failed", 502)
+			return chatStreamFailure(payload, "WorkBuddy chat stream failed")
 		}
 		var rawChoices []json.RawMessage
 		if raw, exists := chunk["choices"]; !exists || json.Unmarshal(raw, &rawChoices) != nil || bytes.Equal(bytes.TrimSpace(raw), []byte("null")) {
 			return malformed()
 		}
 		seen := make(map[int]bool, len(rawChoices))
+		choicesChanged := false
 		for choiceIndex, rawChoice := range rawChoices {
 			var wire map[string]json.RawMessage
 			if json.Unmarshal(rawChoice, &wire) != nil || wire == nil {
@@ -124,14 +125,18 @@ func consumeChatStream(read func() ([]byte, bool, error), model string, toolName
 					return malformed()
 				}
 			}
+			deltaChanged := false
 			for key, raw := range delta {
 				if key == "tool_calls" {
 					if !chatHasJSONValue(raw) {
 						continue
 					}
-					fitted, err := choice.addToolDeltas(raw, toolNames, emit == nil, &aggregateSize)
+					fitted, err := choice.addToolDeltas(raw, tools, emit == nil, &aggregateSize)
 					if err != nil {
 						return err
+					}
+					if !bytes.Equal(fitted, raw) {
+						deltaChanged = true
 					}
 					delta[key] = fitted
 					continue
@@ -184,11 +189,14 @@ func consumeChatStream(read func() ([]byte, bool, error), model string, toolName
 				if !choice.completeTools() || reason == "tool_calls" && len(choice.tools) == 0 {
 					return malformed()
 				}
-				if emit != nil && len(toolNames) > 0 && len(choice.tools) > 0 {
+				if tools.validateArgs && reason != "length" && !choice.validArguments() {
+					return failure("upstream_stream_malformed", "WorkBuddy returned tool arguments that are not a JSON object", 502)
+				}
+				if emit != nil && tools.joinNames && len(choice.tools) > 0 {
 					if delta == nil {
 						delta = make(map[string]json.RawMessage)
 					}
-					if err := choice.finishToolNames(delta, toolNames); err != nil {
+					if err := choice.finishToolNames(delta, tools.names); err != nil {
 						return err
 					}
 				}
@@ -205,7 +213,7 @@ func consumeChatStream(read func() ([]byte, bool, error), model string, toolName
 					}
 				}
 			}
-			if emit != nil && len(toolNames) > 0 && delta != nil {
+			if emit != nil && delta != nil && (tools.joinNames || deltaChanged) {
 				encoded, err := json.Marshal(delta)
 				if err != nil {
 					return malformed()
@@ -216,10 +224,11 @@ func consumeChatStream(read func() ([]byte, bool, error), model string, toolName
 					return malformed()
 				}
 				rawChoices[choiceIndex] = encoded
+				choicesChanged = true
 			}
 		}
 		if emit != nil {
-			if len(toolNames) > 0 {
+			if tools.joinNames || choicesChanged {
 				encoded, err := json.Marshal(rawChoices)
 				if err != nil {
 					return malformed()
@@ -294,7 +303,7 @@ func consumeChatStream(read func() ([]byte, bool, error), model string, toolName
 			choice.reasoning.addMessageFields(message)
 		}
 		if len(choice.tools) > 0 {
-			message["tool_calls"] = choice.aggregatedTools(toolNames)
+			message["tool_calls"] = choice.aggregatedTools(tools.names)
 			if choice.content.Len() == 0 {
 				message["content"] = nil
 			}

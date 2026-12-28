@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log"
 	"math"
 	"os"
 	"path/filepath"
@@ -41,6 +42,7 @@ type tokenUsageFields struct {
 	InputTokens         int64 `json:"input_tokens"`
 	OutputTokens        int64 `json:"output_tokens"`
 	CacheReadInput      int64 `json:"cache_read_input_tokens"`
+	CacheCreationInput  int64 `json:"cache_creation_input_tokens"`
 	PromptTokensDetails *struct {
 		CachedTokens int64 `json:"cached_tokens"`
 	} `json:"prompt_tokens_details"`
@@ -102,6 +104,8 @@ type AccountUsageSummary struct {
 	EstimatedCredits float64        `json:"estimated_credits"`
 	LastUsedAt       *time.Time     `json:"last_used_at,omitempty"`
 	Quota            *QuotaSnapshot `json:"quota,omitempty"`
+	// Error explains a failed lookup. Without Quota the balance is unknown.
+	Error string `json:"error,omitempty"`
 }
 
 // SiteCreditSummary aggregates credit balances and runtime usage per WorkBuddy site.
@@ -144,12 +148,17 @@ type UsageStatisticsResponse struct {
 	Accounts     []AccountUsageSummary `json:"accounts"`
 	Models       []ModelUsageSummary   `json:"models"`
 	RecentEvents []UsageEvent          `json:"recent_events"`
+	// StorageError is set while usage history is not being saved to disk.
+	StorageError string `json:"storage_error,omitempty"`
 }
 
 type usageTracker struct {
 	mu       sync.RWMutex
 	seq      atomic.Uint64
 	filePath string
+	saveMu   sync.Mutex // serializes saves; taken before mu
+	saveErr  error      // last save or load failure
+	blocked  bool       // the existing file could not be read, so never replace it
 	models   map[string]*ModelUsageSummary
 	account  map[string]*AccountUsageSummary
 	events   []UsageEvent
@@ -174,33 +183,58 @@ func DefaultUsagePath() string {
 	return filepath.Join("data", "cpa-workbuddy", "usage.json")
 }
 
-func (u *usageTracker) setPathAndLoad(path string) error {
+func (u *usageTracker) setPathAndLoad(path string) {
 	if u == nil {
-		return nil
+		return
 	}
 	trimmed := strings.TrimSpace(path)
 	u.mu.Lock()
 	u.filePath = trimmed
 	u.mu.Unlock()
 	if trimmed == "" {
-		return nil
-	}
-	return u.loadFromFile(trimmed)
-}
-
-func (u *usageTracker) reset() {
-	if u == nil {
 		return
 	}
+	err := u.loadFromFile(trimmed)
 	u.mu.Lock()
+	defer u.mu.Unlock()
+	u.saveErr, u.blocked = err, err != nil
+}
+
+func (u *usageTracker) storageError() string {
+	u.mu.RLock()
+	defer u.mu.RUnlock()
+	if u.saveErr == nil {
+		return ""
+	}
+	return u.saveErr.Error()
+}
+
+// reset clears the statistics on disk first. If that fails nothing is cleared,
+// because the old history would come back after a restart.
+func (u *usageTracker) reset() error {
+	if u == nil {
+		return nil
+	}
+	u.saveMu.Lock()
+	defer u.saveMu.Unlock()
+	u.mu.RLock()
+	path, blocked, saveErr := u.filePath, u.blocked, u.saveErr
+	u.mu.RUnlock()
+	if blocked {
+		return saveErr
+	}
+	if path != "" {
+		if err := writeUsageFile(path, persistedUsageStore{Version: 1, Seq: u.seq.Load()}); err != nil {
+			return err
+		}
+	}
+	u.mu.Lock()
+	defer u.mu.Unlock()
+	u.saveErr = nil
 	u.models = make(map[string]*ModelUsageSummary)
 	u.account = make(map[string]*AccountUsageSummary)
 	u.events = u.events[:0]
-	path := u.filePath
-	u.mu.Unlock()
-	if path != "" {
-		_ = u.saveToFile(path)
-	}
+	return nil
 }
 
 func (u *usageTracker) record(ev UsageEvent) {
@@ -233,9 +267,9 @@ func (u *usageTracker) record(ev UsageEvent) {
 		}
 		u.models[modelKey] = ms
 	}
-	if ev.CreditFactor > 0 {
+	if ev.CreditFactor > 0 || ev.IsFree {
 		ms.CreditFactor = ev.CreditFactor
-		ms.IsFree = false
+		ms.IsFree = ev.IsFree
 	}
 	ms.Requests++
 	if ev.Status == "success" {
@@ -284,11 +318,8 @@ func (u *usageTracker) record(ev UsageEvent) {
 		u.events = append(u.events, ev)
 	}
 	u.pruneLocked(time.Now().UTC())
-	path := u.filePath
 	u.mu.Unlock()
-	if path != "" {
-		_ = u.saveToFile(path)
-	}
+	u.save()
 }
 
 func (u *usageTracker) pruneLocked(now time.Time) {
@@ -379,8 +410,26 @@ type persistedUsageStore struct {
 	Events           []persistedUsageEvent     `json:"events,omitempty"`
 }
 
-func (u *usageTracker) saveToFile(path string) error {
+// save writes the current statistics. Taking the snapshot inside saveMu means a
+// slow save can never replace a newer one.
+func (u *usageTracker) save() {
+	u.saveMu.Lock()
+	defer u.saveMu.Unlock()
 	u.mu.RLock()
+	path, blocked := u.filePath, u.blocked
+	u.mu.RUnlock()
+	if path == "" || blocked {
+		return
+	}
+	err := writeUsageFile(path, u.document())
+	u.mu.Lock()
+	defer u.mu.Unlock()
+	u.saveErr = err
+}
+
+func (u *usageTracker) document() persistedUsageStore {
+	u.mu.RLock()
+	defer u.mu.RUnlock()
 	siteIdx := make(map[string]int)
 	modelIdx := make(map[string]int)
 	statusIdx := make(map[string]int)
@@ -475,8 +524,10 @@ func (u *usageTracker) saveToFile(path string) error {
 	doc.Models = models
 	doc.Statuses = statuses
 	doc.Accounts = accounts
-	u.mu.RUnlock()
+	return doc
+}
 
+func writeUsageFile(path string, doc persistedUsageStore) error {
 	data, err := json.Marshal(doc)
 	if err != nil {
 		return err
@@ -527,7 +578,13 @@ func (u *usageTracker) loadFromFile(path string) error {
 	}
 	var doc persistedUsageStore
 	if err := json.Unmarshal(raw, &doc); err != nil {
-		return err
+		// Keep the damaged file for recovery and start a new history.
+		backup := path + ".damaged-" + time.Now().UTC().Format("20060102T150405.000000000")
+		if renameErr := os.Rename(path, backup); renameErr != nil {
+			return fmt.Errorf("usage history is damaged and could not be set aside: %w", errors.Join(err, renameErr))
+		}
+		log.Printf("WorkBuddy usage history was damaged (%v); it was kept as %s and a new history was started", err, backup)
+		return nil
 	}
 	lookup := func(list []string, idx int) string {
 		if idx >= 0 && idx < len(list) {
@@ -671,6 +728,7 @@ func (s *Service) buildUsageStatistics(ctx context.Context, callbackID string, c
 			Site:      acc.Site,
 			Scope:     acc.Scope,
 			Quota:     acc.Quota,
+			Error:     acc.Error,
 		}
 		if acc.Quota != nil {
 			summary.PlanName = acc.Quota.PlanName
@@ -687,7 +745,7 @@ func (s *Service) buildUsageStatistics(ctx context.Context, callbackID string, c
 			summary.InputTokens = tracked.InputTokens
 			summary.OutputTokens = tracked.OutputTokens
 			summary.TotalTokens = tracked.TotalTokens
-			summary.EstimatedCredits = tracked.EstimatedCredits
+			summary.EstimatedCredits = math.Round(tracked.EstimatedCredits*100) / 100
 			summary.LastUsedAt = tracked.LastUsedAt
 		}
 		accounts = append(accounts, summary)
@@ -757,15 +815,13 @@ func (s *Service) buildUsageStatistics(ctx context.Context, callbackID string, c
 			if cm.CreditRate != nil {
 				m.CreditFactor = *cm.CreditRate
 			}
-			if cm.Free != nil && *cm.Free {
-				m.IsFree = true
+			if cm.Free != nil {
+				m.IsFree = *cm.Free
 			}
 		}
-		if m.IsFree {
-			m.EstimatedCredits = 0
-		} else if m.CreditFactor > 0 {
-			m.EstimatedCredits = math.Round(float64(m.SuccessCount)*m.CreditFactor*100) / 100
-		}
+		// The rate above is today's. The estimate adds up the rates that applied
+		// when the requests were made.
+		m.EstimatedCredits = math.Round(m.EstimatedCredits*100) / 100
 		overview.TotalRequests += m.Requests
 		overview.SuccessRequests += m.SuccessCount
 		overview.ErrorRequests += m.ErrorCount
@@ -777,6 +833,10 @@ func (s *Service) buildUsageStatistics(ctx context.Context, callbackID string, c
 	overview.EstimatedCredits = math.Round(overview.EstimatedCredits*100) / 100
 	overview.ActiveModels = len(trackedModels)
 	for i := range recentEvents {
+		if recentEvents[i].IsFree || recentEvents[i].CreditFactor > 0 {
+			continue // the rate was recorded with the request
+		}
+		// v0.2.3 recorded no rate: show today's, but do not estimate credits.
 		if cm, ok := findCatalogModel(catalogBySite, recentEvents[i].Site, recentEvents[i].Model); ok {
 			if cm.CreditRate != nil {
 				recentEvents[i].CreditFactor = *cm.CreditRate
@@ -784,9 +844,6 @@ func (s *Service) buildUsageStatistics(ctx context.Context, callbackID string, c
 			if cm.Free != nil && *cm.Free {
 				recentEvents[i].IsFree = true
 			}
-		}
-		if recentEvents[i].Status == "success" && !recentEvents[i].IsFree && recentEvents[i].CreditFactor > 0 {
-			recentEvents[i].EstimatedCredits = math.Round(recentEvents[i].CreditFactor*100) / 100
 		}
 	}
 
@@ -797,6 +854,7 @@ func (s *Service) buildUsageStatistics(ctx context.Context, callbackID string, c
 		Accounts:     accounts,
 		Models:       trackedModels,
 		RecentEvents: recentEvents,
+		StorageError: s.usage.storageError(),
 	}, nil
 }
 
@@ -845,6 +903,12 @@ func extractTokenUsageFromJSON(data []byte) (TokenUsage, bool) {
 		Response *struct {
 			Usage *tokenUsageFields `json:"usage"`
 		} `json:"response"`
+		Gemini *struct {
+			Prompt     int64 `json:"promptTokenCount"`
+			Candidates int64 `json:"candidatesTokenCount"`
+			Cached     int64 `json:"cachedContentTokenCount"`
+			Total      int64 `json:"totalTokenCount"`
+		} `json:"usageMetadata"`
 	}
 	if err := json.Unmarshal(data, &root); err != nil {
 		return TokenUsage{}, false
@@ -864,6 +928,12 @@ func extractTokenUsageFromJSON(data []byte) (TokenUsage, bool) {
 			return usage, true
 		}
 	}
+	// Both Gemini translators count thinking inside candidatesTokenCount.
+	if g := root.Gemini; g != nil {
+		return tokenUsageFromFields(&tokenUsageFields{
+			PromptTokens: g.Prompt, CompletionTokens: g.Candidates, TotalTokens: g.Total, CacheReadInput: g.Cached,
+		})
+	}
 	return TokenUsage{}, false
 }
 
@@ -874,6 +944,11 @@ func tokenUsageFromFields(fields *tokenUsageFields) (TokenUsage, bool) {
 	in := fields.PromptTokens
 	if in == 0 {
 		in = fields.InputTokens
+		// Claude reports cached input separately and has no total. The OpenAI
+		// shapes already include it.
+		if fields.TotalTokens == 0 {
+			in += fields.CacheReadInput + fields.CacheCreationInput
+		}
 	}
 	out := fields.CompletionTokens
 	if out == 0 {
@@ -924,8 +999,19 @@ func mergeTokenUsage(current, next TokenUsage) TokenUsage {
 	return merged
 }
 
-func (s *Service) lookupModelCreditFactor(_, _ string) float64 {
-	return 0
+// recordedCreditRate returns the multiplier that applies to a request now, and
+// whether the catalog lists the model as free. An unknown rate is 0, false.
+func recordedCreditRate(model *CatalogModel) (rate float64, free bool) {
+	if model == nil {
+		return 0, false
+	}
+	if model.Free != nil && *model.Free || model.CreditRate != nil && *model.CreditRate == 0 {
+		return 0, true
+	}
+	if model.CreditRate != nil {
+		rate = *model.CreditRate
+	}
+	return rate, false
 }
 
 func normalizeModelKey(modelID string) string {

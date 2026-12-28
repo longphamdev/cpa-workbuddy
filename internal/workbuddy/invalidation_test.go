@@ -114,8 +114,15 @@ func TestCredentialMetadataPreservesNativeRefreshScheduling(t *testing.T) {
 			t.Fatal(err)
 		}
 		restored := parseRefreshAuth(t, raw)
-		if fmt.Sprint(restored.Metadata["refresh_interval_seconds"]) != "300" || restored.ID != auth.ID {
+		if restored.ID != auth.ID || restored.NextRefreshAfter.IsZero() {
 			t.Fatal("credential metadata suppressed native refresh scheduling")
+		}
+		interval, _ := restored.Metadata["refresh_interval_seconds"].(int64)
+		if interval <= int64((5*time.Minute)/time.Second) {
+			t.Fatalf("refresh interval = %v, want a long interval rather than the five-minute lead", restored.Metadata["refresh_interval_seconds"])
+		}
+		if _, present := restored.Metadata["last_refreshed_at"]; !present {
+			t.Fatal("credential metadata did not record refresh timestamp for restart scheduling")
 		}
 		if _, present := restored.Metadata["credential_state"]; present || bytes.Contains(restored.StorageJSON, []byte("credential_state")) {
 			t.Fatal("legacy permanent state survived normalized browser credentials")

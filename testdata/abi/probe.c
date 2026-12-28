@@ -261,6 +261,11 @@ static int callback_outstanding;
 static int login_host_call(void *ctx, const char *method, const uint8_t *request,
                            size_t len, buffer *response) {
     check(ctx == &host_context, "host context was not retained by value");
+    if (strcmp(method, "host.http.operation_open") == 0) {
+        response->ptr = NULL;
+        response->len = 0;
+        return -1;
+    }
     check(strcmp(method, "host.http.do") == 0, "login bypassed host HTTP transport");
     buffer raw = {(void *)request, len};
     document doc = parse(raw);
@@ -301,6 +306,9 @@ static int login_host_call(void *ctx, const char *method, const uint8_t *request
 }
 
 static void login_host_free(void *ptr, size_t len) {
+    if (ptr == NULL && len == 0 && !callback_outstanding) {
+        return;
+    }
     check(callback_outstanding && ptr == callback_buffer && len == callback_length,
           "host release must receive its exact buffer and length once");
     callback_releases++;
@@ -516,6 +524,9 @@ int main(int argc, char **argv) {
     buffer quiesce = call(&api, "plugin.quiesce", "{}");
     api.free_buffer(quiesce.ptr, quiesce.len);
     failed_call(&api, "quiesced", "management.handle", (const uint8_t *)status_request, strlen(status_request), 0, "plugin_quiesced");
+    check(init(&host, &api) == 0, "reinitializing after quiesce failed");
+    buffer reinit_registration = call(&api, "plugin.register", probe_config);
+    api.free_buffer(reinit_registration.ptr, reinit_registration.len);
     buffer reconfigure = call(&api, "plugin.reconfigure", probe_config);
     api.free_buffer(reconfigure.ptr, reconfigure.len);
     status = call(&api, "management.handle", status_request);

@@ -53,7 +53,7 @@ func messagesResponseExecute(t *testing.T, chunks [][]byte, streaming bool) ([]b
 	if streaming {
 		select {
 		case <-h.closed:
-		case <-time.After(15 * time.Second):
+		case <-time.After(2 * time.Minute): // Large streams take about 20 s under -race.
 			t.Fatal("native stream did not close")
 		}
 		return nil, h, nil
@@ -404,7 +404,7 @@ func TestNativeMessagesResponseRejectsPostTerminalPayload(t *testing.T) {
 	}
 }
 
-func TestNativeMessagesResponsePreservesOpaqueBlocksAndRejectsUnrepresentableFields(t *testing.T) {
+func TestNativeMessagesResponsePreservesOpaqueBlocksAndExtraEventFields(t *testing.T) {
 	text := messagesResponseFrame("message_start", messagesResponseStart) +
 		messagesResponseFrame("content_block_start", `{"type":"content_block_start","index":4,"content_block":{"type":"provider_result","payload":{"values":[true,1,"世"]}}}`) +
 		messagesResponseFrame("content_block_stop", `{"type":"content_block_stop","index":4}`) +
@@ -419,10 +419,20 @@ func TestNativeMessagesResponsePreservesOpaqueBlocksAndRejectsUnrepresentableFie
 	}
 	messagesResponseAssertJSON(t, response.Content[0], `{"type":"provider_result","payload":{"values":[true,1,"世"]}}`)
 	unknown := strings.Replace(text, messagesResponseFinish, strings.TrimSuffix(messagesResponseFinish, "}")+`,"unknown":{"meaningful":true}}`, 1)
-	_, _, err = messagesResponseExecute(t, responseChunks(unknown, 13), false)
+	payload, _, err = messagesResponseExecute(t, responseChunks(unknown, 13), false)
+	if err != nil {
+		t.Fatalf("extra event fields failed a complete response: %v", err)
+	}
+	var extended map[string]json.RawMessage
+	if err := json.Unmarshal(payload, &extended); err != nil {
+		t.Fatal(err)
+	}
+	messagesResponseAssertJSON(t, extended["unknown"], `{"meaningful":true}`)
+	replaced := strings.Replace(text, messagesResponseFinish, strings.TrimSuffix(messagesResponseFinish, "}")+`,"content":[]}`, 1)
+	_, _, err = messagesResponseExecute(t, responseChunks(replaced, 13), false)
 	var detail *workbuddy.Error
 	if !errors.As(err, &detail) || detail.Code != "unsupported_upstream_response" {
-		t.Fatalf("unrepresentable event fields returned %v", err)
+		t.Fatalf("an event field replaced the response content: %v", err)
 	}
 	_, h, err := messagesResponseExecute(t, responseChunks(unknown, 13), true)
 	if err != nil || h.streamError != "" {

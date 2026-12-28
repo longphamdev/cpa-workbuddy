@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"math"
 	"net/http"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -77,6 +78,9 @@ var (
 	freeMonPackageCode = "TCACA_code_008_cfWoLwvjU4"
 	dailyPackageCode   = "TCACA_code_001_PqouKr6QWV"
 )
+
+// expiringSoonWindow is how close an expiry must be to count as "expiring soon".
+const expiringSoonWindow = 7 * 24 * time.Hour
 
 var beijingLocation = time.FixedZone("Asia/Shanghai", 8*3600)
 
@@ -298,7 +302,8 @@ func (s *Service) cachedBilling(key string) AccountBillingSnapshot {
 		q := *cur.Quota
 		out.Quota = &q
 	}
-	if cur.DailyStatus != nil {
+	// A check-in result only describes the WorkBuddy day it was obtained on.
+	if cur.DailyStatus != nil && workBuddyDay(cur.DailyStatus.PerformedAt) == workBuddyDay(time.Now()) {
 		d := *cur.DailyStatus
 		out.DailyStatus = &d
 	}
@@ -323,17 +328,23 @@ func (s *Service) fetchQuotaRPC(ctx context.Context, raw []byte, call func(strin
 
 // FetchAccountQuota queries WorkBuddy quota and package balances for a credential.
 func (s *Service) FetchAccountQuota(ctx context.Context, callbackID string, call func(string, []byte) ([]byte, error), authIndex string, inlineStorage []byte) (QuotaSnapshot, error) {
+	return s.fetchAccountQuota(ctx, callbackID, call, authIndex, inlineStorage, true)
+}
+
+func (s *Service) fetchAccountQuota(ctx context.Context, callbackID string, call func(string, []byte) ([]byte, error), authIndex string, inlineStorage []byte, lockAccount bool) (QuotaSnapshot, error) {
 	rec, err := s.resolveAuthRecord(ctx, callbackID, call, authIndex, inlineStorage)
 	if err != nil {
 		return QuotaSnapshot{}, err
 	}
-	lockKey := rec.AuthIndex
-	if lockKey == "" {
-		lockKey = rec.Auth.ID
+	if lockAccount {
+		lockKey := rec.AuthIndex
+		if lockKey == "" {
+			lockKey = rec.Auth.ID
+		}
+		mu := s.accountLock(lockKey)
+		mu.Lock()
+		defer mu.Unlock()
 	}
-	mu := s.accountLock(lockKey)
-	mu.Lock()
-	defer mu.Unlock()
 
 	snap, nextRec, err := s.fetchQuotaWithRefresh(ctx, callbackID, call, rec)
 	if err != nil {
@@ -412,21 +423,32 @@ func fetchQuotaForRecord(ctx context.Context, callbackID string, call func(strin
 		scope = "enterprise"
 	}
 	var summary resourceSummaryDTO
-	if _, err := callWorkBuddyAPI(ctx, rec, callbackID, call, http.MethodPost, resourceSummaryPath, []byte("{}"), &summary); err != nil {
+	payload, err := callWorkBuddyAPI(ctx, rec, callbackID, call, http.MethodPost, resourceSummaryPath, []byte("{}"), &summary)
+	if err != nil {
 		return QuotaSnapshot{}, err
+	}
+	// Without any balance field the balance is unknown, not zero.
+	if scope == "personal" && !hasAnyField(payload, "IsPaidUser", "SubscriptionPackageCode", "SubscriptionPackageName", "Packages", "CreditGroups") {
+		return QuotaSnapshot{}, &apiCallError{status: http.StatusOK, unreadable: true, message: "WorkBuddy returned no credit balance"}
 	}
 
 	if scope == "enterprise" && len(summary.Packages) == 0 && len(summary.CreditGroups) == 0 {
 		var ent enterpriseUsageDTO
-		if _, err := callWorkBuddyAPI(ctx, rec, callbackID, call, http.MethodPost, enterpriseUsagePath, []byte("{}"), &ent); err != nil {
+		payload, err := callWorkBuddyAPI(ctx, rec, callbackID, call, http.MethodPost, enterpriseUsagePath, []byte("{}"), &ent)
+		if err != nil {
 			return QuotaSnapshot{}, err
+		}
+		if !hasAnyField(payload, "limitNum", "credit") {
+			return QuotaSnapshot{}, &apiCallError{status: http.StatusOK, unreadable: true, message: "WorkBuddy returned no enterprise credit balance"}
 		}
 		return buildEnterpriseQuotaSnapshot(rec, ent, now), nil
 	}
 
-	packages, pkgErr := fetchDetailPackages(ctx, rec, callbackID, call, now)
-	if pkgErr != nil && isAPIUnauthorized(pkgErr) {
-		return QuotaSnapshot{}, pkgErr
+	// Some credits appear only in the package lists, so without them the
+	// balance is unknown.
+	packages, err := fetchDetailPackages(ctx, rec, callbackID, call, now)
+	if err != nil {
+		return QuotaSnapshot{}, err
 	}
 	return buildPersonalQuotaSnapshot(rec, summary, packages, now), nil
 }
@@ -465,8 +487,13 @@ func fetchDetailPackages(ctx context.Context, rec hostAuthRecord, callbackID str
 	}
 
 	var out []resourcePackageDTO
+	const maxPages = 10
 	for _, q := range queries {
-		for page := 1; page <= 10; page++ {
+		received := 0
+		for page := 1; ; page++ {
+			if page > maxPages {
+				return out, &apiCallError{status: http.StatusOK, unreadable: true, message: "WorkBuddy returned too many credit packages to add up"}
+			}
 			payload, err := json.Marshal(q.body(page))
 			if err != nil {
 				return out, err
@@ -475,11 +502,23 @@ func fetchDetailPackages(ctx context.Context, rec hostAuthRecord, callbackID str
 				Accounts   []resourcePackageDTO `json:"Accounts"`
 				TotalCount int                  `json:"TotalCount"`
 			}
-			if _, err := callWorkBuddyAPI(ctx, rec, callbackID, call, http.MethodPost, q.path, payload, &pageResp); err != nil {
+			reply, err := callWorkBuddyAPI(ctx, rec, callbackID, call, http.MethodPost, q.path, payload, &pageResp)
+			if err != nil {
 				return out, err
 			}
+			// An empty reply lists no packages. A reply that counts packages without
+			// listing any, or has another shape, leaves the balance unknown.
+			var fields map[string]json.RawMessage
+			if err := json.Unmarshal(reply, &fields); err != nil {
+				return out, &apiCallError{status: http.StatusOK, unreadable: true, message: "WorkBuddy returned an invalid credit package list"}
+			}
+			_, listed := fields["Accounts"]
+			if len(pageResp.Accounts) == 0 && pageResp.TotalCount > received || !listed && len(fields) > 0 && !hasAnyField(reply, "TotalCount", "code") {
+				return out, &apiCallError{status: http.StatusOK, unreadable: true, message: "WorkBuddy returned no credit package list"}
+			}
 			out = append(out, pageResp.Accounts...)
-			if len(pageResp.Accounts) < 200 || (pageResp.TotalCount > 0 && len(out) >= pageResp.TotalCount) {
+			received += len(pageResp.Accounts)
+			if len(pageResp.Accounts) < 200 || (pageResp.TotalCount > 0 && received >= pageResp.TotalCount) {
 				break
 			}
 		}
@@ -562,10 +601,16 @@ func buildPersonalQuotaSnapshot(rec hostAuthRecord, sum resourceSummaryDTO, pack
 	}
 
 	summedCodes := make(map[string]bool, len(sum.Packages))
+	// Extra packages the summary names, and those only the detail lists name.
+	var namedExtraTotal, namedExtraUsed, detailExtraTotal, detailExtraUsed float64
 	var prepaidRemain float64
 	for _, p := range sum.Packages {
 		if p.CycleTotalCapacity > 0 {
 			isPlan := isPlanCode(p.PackageCode)
+			if !isPlan {
+				namedExtraTotal += float64(p.CycleTotalCapacity)
+				namedExtraUsed += float64(p.CycleUsedCapacity)
+			}
 			if isPlan && (!hasGroups || !hasPlanGroup) {
 				planTotal += float64(p.CycleTotalCapacity)
 				planUsed += float64(p.CycleUsedCapacity)
@@ -615,8 +660,8 @@ func buildPersonalQuotaSnapshot(rec hostAuthRecord, sum resourceSummaryDTO, pack
 		}
 
 		if isExtraCode(p.PackageCode) && !summedCodes[p.PackageCode] && pTotal > 0 {
-			extraTotal += pTotal
-			extraUsed += math.Max(0, pTotal-pRemain)
+			detailExtraTotal += pTotal
+			detailExtraUsed += math.Max(0, pTotal-pRemain)
 		}
 
 		if pRemain > 0 && !endTime.IsZero() && !isSlice && p.PackageCode != dailyPackageCode && (summedCodes[p.PackageCode] || isExtraCode(p.PackageCode)) {
@@ -665,6 +710,16 @@ func buildPersonalQuotaSnapshot(rec hostAuthRecord, sum resourceSummaryDTO, pack
 		}
 	}
 
+	// The summary's extra group can already contain the packages that only the
+	// detail lists name. Assume so only when the figures add up exactly;
+	// otherwise count them as separate credits.
+	groupIncludesDetails := hasExtraGroup &&
+		sameCredits(extraTotal, namedExtraTotal+detailExtraTotal) && sameCredits(extraUsed, namedExtraUsed+detailExtraUsed)
+	if !groupIncludesDetails {
+		extraTotal += detailExtraTotal
+		extraUsed += detailExtraUsed
+	}
+
 	if prepaidRemain > 0 {
 		extraTotal += prepaidRemain
 	}
@@ -686,6 +741,9 @@ func buildPersonalQuotaSnapshot(rec hostAuthRecord, sum resourceSummaryDTO, pack
 	var expiringAt string
 	if !soonestExpiry.IsZero() {
 		expiringAt = soonestExpiry.UTC().Format(time.RFC3339)
+	}
+	if soonestExpiry.Sub(now) > expiringSoonWindow {
+		expiringAmt = 0
 	}
 
 	return QuotaSnapshot{
@@ -709,6 +767,16 @@ func buildPersonalQuotaSnapshot(rec hostAuthRecord, sum resourceSummaryDTO, pack
 		Packages:    packageInfos,
 		FetchedAt:   now.UTC(),
 	}
+}
+
+func sameCredits(a, b float64) bool { return math.Abs(a-b) < 0.005 }
+
+func hasAnyField(raw json.RawMessage, names ...string) bool {
+	var fields map[string]json.RawMessage
+	if json.Unmarshal(raw, &fields) != nil {
+		return false
+	}
+	return slices.ContainsFunc(names, func(name string) bool { return chatHasJSONValue(fields[name]) })
 }
 
 func quotaSnapshotToRPC(snap QuotaSnapshot) QuotaFetchResponse {
@@ -736,18 +804,18 @@ func quotaSnapshotToRPC(snap QuotaSnapshot) QuotaFetchResponse {
 	var buckets []QuotaBucket
 	if snap.PlanTotal > 0 {
 		buckets = append(buckets, QuotaBucket{
-			Window:            "标准额度",
+			Window:            "Standard quota",
 			RemainingFraction: clampFraction(snap.PlanRemain / snap.PlanTotal),
 			ResetTime:         snap.ResetsAt,
-			Description:       fmt.Sprintf("标准 %.2f / %.2f", snap.PlanRemain, snap.PlanTotal),
+			Description:       fmt.Sprintf("Standard %.2f / %.2f", snap.PlanRemain, snap.PlanTotal),
 		})
 	}
 	if snap.ExtraTotal > 0 {
 		buckets = append(buckets, QuotaBucket{
-			Window:            "额外额度",
+			Window:            "Extra quota",
 			RemainingFraction: clampFraction(snap.ExtraRemain / snap.ExtraTotal),
 			ResetTime:         snap.ExpiringAt,
-			Description:       fmt.Sprintf("额外 %.2f / %.2f", snap.ExtraRemain, snap.ExtraTotal),
+			Description:       fmt.Sprintf("Extra %.2f / %.2f", snap.ExtraRemain, snap.ExtraTotal),
 		})
 	}
 	if len(buckets) > 0 {
@@ -825,27 +893,30 @@ func (s *Service) probeCheckin(ctx context.Context, callbackID string, call func
 		PerformedAt: now,
 	}
 	var st checkinStatusDTO
-	_, err := callWorkBuddyAPI(ctx, rec, callbackID, call, http.MethodPost, checkinStatusPath, []byte("{}"), &st)
+	payload, err := callWorkBuddyAPI(ctx, rec, callbackID, call, http.MethodPost, checkinStatusPath, []byte("{}"), &st)
 	if err != nil && isAPIUnauthorized(err) {
 		if refreshed, rErr := s.refreshAndSaveRecord(ctx, callbackID, call, rec); rErr == nil {
 			rec = refreshed
-			_, err = callWorkBuddyAPI(ctx, rec, callbackID, call, http.MethodPost, checkinStatusPath, []byte("{}"), &st)
+			payload, err = callWorkBuddyAPI(ctx, rec, callbackID, call, http.MethodPost, checkinStatusPath, []byte("{}"), &st)
 		}
 	}
 	if err != nil {
 		if apiErr, ok := err.(*apiCallError); ok && (apiErr.code == 1001 || apiErr.code == 10001) {
 			res.Outcome = "done"
-			res.Message = "今日已签到"
+			res.Message = "Already checked in today"
 			return res, rec, nil
 		}
 		return res, rec, err
 	}
-	if !st.Active {
+	checked := st.TodayCheckedIn || st.TodayCheckedInCC
+	if !hasAnyField(payload, "active", "today_checked_in", "todayCheckedIn", "today_credit", "daily_credit", "streak_days") {
+		return res, rec, &apiCallError{status: http.StatusOK, unreadable: true, message: "WorkBuddy did not report the check-in status"}
+	}
+	if !st.Active && !checked {
 		res.Outcome = "inactive"
-		res.Message = "当前签到活动未开启"
+		res.Message = "Check-in is not currently available"
 		return res, rec, nil
 	}
-	checked := st.TodayCheckedIn || st.TodayCheckedInCC
 	credit := float64(st.TodayCredit)
 	if credit <= 0 {
 		credit = float64(st.DailyCredit)
@@ -854,10 +925,10 @@ func (s *Service) probeCheckin(ctx context.Context, callbackID string, call func
 	res.StreakDays = st.StreakDays
 	if checked {
 		res.Outcome = "done"
-		res.Message = "今日已签到"
+		res.Message = "Already checked in today"
 	} else {
 		res.Outcome = "pending"
-		res.Message = "今日待签到"
+		res.Message = "Not yet checked in today"
 	}
 	return res, rec, nil
 }
@@ -874,6 +945,11 @@ func (s *Service) executeCheckin(ctx context.Context, callbackID string, call fu
 		return res, rec
 	}
 
+	submit, _ := ctx.Value(checkinSubmissionKey{}).(*checkinSubmission)
+	if submit == nil {
+		submit = s.manualSubmission(call, callbackID, rec.Auth.ID)
+		ctx = context.WithValue(ctx, checkinSubmissionKey{}, submit)
+	}
 	const maxAttempts = 3
 	for attempt := range maxAttempts {
 		var got checkinResultDTO
@@ -885,11 +961,13 @@ func (s *Service) executeCheckin(ctx context.Context, callbackID string, call fu
 			if strings.TrimSpace(got.Message) != "" {
 				res.Message = got.Message
 			} else if res.Credit > 0 {
-				res.Message = fmt.Sprintf("签到成功，获得 %.0f 积分", res.Credit)
+				res.Message = fmt.Sprintf("Checked in successfully. Credits earned: %.0f", res.Credit)
 			} else {
-				res.Message = "签到成功"
+				res.Message = "Checked in successfully"
 			}
-			res.PerformedAt = time.Now().UTC()
+			// The check-in belongs to the day it was sent, even if the reply
+			// arrives after midnight.
+			res.PerformedAt = submit.startedAt.UTC()
 			return res, rec
 		}
 
@@ -904,17 +982,17 @@ func (s *Service) executeCheckin(ctx context.Context, callbackID string, call fu
 		switch apiErr.code {
 		case 1001, 10001:
 			res.Outcome = "done"
-			res.Message = "今日已签到"
+			res.Message = "Already checked in today"
 			res.PerformedAt = time.Now().UTC()
 			return res, rec
 		case 1002:
 			res.Outcome = "ineligible"
-			res.Message = nonEmptyOr(apiErr.message, "当前账号暂不具备签到资格")
+			res.Message = nonEmptyOr(apiErr.message, "This account is not currently eligible for check-in")
 			res.PerformedAt = time.Now().UTC()
 			return res, rec
 		case 1003:
 			res.Outcome = "inactive"
-			res.Message = nonEmptyOr(apiErr.message, "当前签到活动未开启")
+			res.Message = nonEmptyOr(apiErr.message, "Check-in is not currently available")
 			res.PerformedAt = time.Now().UTC()
 			return res, rec
 		}
@@ -923,7 +1001,7 @@ func (s *Service) executeCheckin(ctx context.Context, callbackID string, call fu
 			var probe resourceSummaryDTO
 			if _, probeErr := callWorkBuddyAPI(ctx, rec, callbackID, call, http.MethodPost, resourceSummaryPath, []byte("{}"), &probe); probeErr == nil {
 				res.Outcome = "ineligible"
-				res.Message = "账号凭证有效，但该账号签到受限于官方客户端环境"
+				res.Message = "The credential is valid, but this account can only check in through the official client"
 				res.PerformedAt = time.Now().UTC()
 				return res, rec
 			}
@@ -932,7 +1010,7 @@ func (s *Service) executeCheckin(ctx context.Context, callbackID string, call fu
 				continue
 			}
 			res.Outcome = "failed"
-			res.Message = "凭证已失效，请重新登录"
+			res.Message = "The credential is no longer valid. Sign in again."
 			res.PerformedAt = time.Now().UTC()
 			return res, rec
 		}
@@ -941,7 +1019,7 @@ func (s *Service) executeCheckin(ctx context.Context, callbackID string, call fu
 		if transient && attempt+1 < maxAttempts {
 			if sleepCtx(ctx, 250*time.Millisecond) != nil {
 				res.Outcome = "failed"
-				res.Message = "签到请求已取消"
+				res.Message = "Check-in request canceled"
 				res.PerformedAt = time.Now().UTC()
 				return res, rec
 			}
@@ -955,7 +1033,7 @@ func (s *Service) executeCheckin(ctx context.Context, callbackID string, call fu
 	}
 
 	res.Outcome = "failed"
-	res.Message = "签到重试次数已耗尽"
+	res.Message = "Check-in retry limit reached"
 	res.PerformedAt = time.Now().UTC()
 	return res, rec
 }
@@ -983,20 +1061,25 @@ func (s *Service) RunAllDailyActions(ctx context.Context, callbackID string, cal
 		}
 		rec, err := hostAuthGet(call, entry.AuthIndex)
 		if err != nil {
-			if siteFilter == "" {
-				results = append(results, dailyActionLoadFailure(entry, err))
+			failed := dailyActionLoadFailure(entry, err)
+			if siteFilter != "" {
+				// It may belong to the requested site, so do not leave it out.
+				failed.Message = "Cannot read this credential, so its site is unknown: " + failed.Message
 			}
+			results = append(results, failed)
 			continue
 		}
 		if siteFilter != "" && rec.Site.id != siteFilter {
 			continue
 		}
-		rec, err = s.ensureFreshCredential(ctx, callbackID, call, rec)
+		fresh, err := s.ensureFreshCredential(ctx, callbackID, call, rec)
 		if err != nil {
-			results = append(results, dailyActionLoadFailure(entry, err))
+			failed := dailyActionLoadFailure(entry, err)
+			failed.Site = rec.Site.id
+			results = append(results, failed)
 			continue
 		}
-		results = append(results, s.runAccountCheckinRecord(ctx, callbackID, call, rec))
+		results = append(results, s.runAccountCheckinRecord(ctx, callbackID, call, fresh))
 	}
 	return results, nil
 }
@@ -1006,18 +1089,64 @@ func dailyActionLoadFailure(entry hostAuthEntry, err error) DailyActionResult {
 		AuthIndex:   entry.AuthIndex,
 		AuthID:      entry.ID,
 		Label:       entry.Label,
+		Kind:        "checkin",
 		Outcome:     "failed",
 		Message:     err.Error(),
 		PerformedAt: time.Now().UTC(),
 	}
 }
 
-type scheduledSubmissionKey struct{}
+type checkinSubmissionKey struct{}
 
-type scheduledSubmission struct {
-	before    func() error
+// checkinSubmission follows one check-in run through callWorkBuddyAPI.
+type checkinSubmission struct {
+	automatic bool
+	before    func() error // runs right before each send and can stop it
+	refused   func()       // runs when WorkBuddy explicitly did not accept it
 	startedAt time.Time
+	sent      bool
 	uncertain bool
+}
+
+// manualSubmission records a check-in the user asked for, so the scheduler does
+// not send another one after an unclear reply.
+func (s *Service) manualSubmission(call func(string, []byte) ([]byte, error), callbackID, authID string) *checkinSubmission {
+	first := false
+	return &checkinSubmission{
+		before: func() error {
+			var err error
+			if first, err = s.reserveSubmission(authID, false); err != nil {
+				emitHostLog(call, callbackID, "warn", "WorkBuddy could not record a manual check-in", map[string]any{"auth_id": authID, "error": err.Error()})
+			}
+			return nil
+		},
+		refused: func() {
+			// An earlier submission today may still have gone through.
+			if first {
+				s.releaseRefusedSubmission(call, callbackID, authID)
+			}
+		},
+	}
+}
+
+func (s *Service) releaseRefusedSubmission(call func(string, []byte) ([]byte, error), callbackID, authID string) {
+	if err := s.releaseSubmission(authID); err != nil {
+		emitHostLog(call, callbackID, "warn", "WorkBuddy could not update the check-in record", map[string]any{"auth_id": authID, "error": err.Error()})
+	}
+}
+
+// checkinConfirmed reports whether a 2xx reply says the check-in was accepted.
+// An empty body or an explicit "success": false does not.
+func checkinConfirmed(rawBody, data json.RawMessage) bool {
+	for _, raw := range []json.RawMessage{rawBody, data} {
+		var reply struct {
+			Success *bool `json:"success"`
+		}
+		if json.Unmarshal(raw, &reply) == nil && reply.Success != nil && !*reply.Success {
+			return false
+		}
+	}
+	return hasAnyField(rawBody, "code", "success", "credit", "streak_days") || hasAnyField(data, "success", "credit", "streak_days")
 }
 
 func dailySubmissionRejected(path string, err error) bool {
@@ -1066,38 +1195,46 @@ func callWorkBuddyAPI(ctx context.Context, rec hostAuthRecord, callbackID string
 		headers["Content-Type"] = []string{"application/json"}
 	}
 	applySiteAPIHeaders(headers, rec.Site.id, path)
-	rawReq, err := json.Marshal(hostRequest{
+	hostReq := hostRequest{
 		Method:         method,
 		URL:            rec.Site.endpoint + path,
 		Headers:        headers,
 		Body:           body,
 		HostCallbackID: callbackID,
-	})
-	if err != nil {
-		return nil, failure("internal_error", "cannot encode host HTTP request", 500)
 	}
-	var submit *scheduledSubmission
+	var submit *checkinSubmission
 	if path == dailyCheckinPath {
-		submit, _ = ctx.Value(scheduledSubmissionKey{}).(*scheduledSubmission)
+		submit, _ = ctx.Value(checkinSubmissionKey{}).(*checkinSubmission)
 	}
 	if submit != nil {
 		if err := submit.before(); err != nil {
 			return nil, err
 		}
 		submit.startedAt = time.Now()
+		submit.sent = true
 		defer func() {
-			if resultErr != nil && !dailySubmissionRejected(path, resultErr) {
-				submit.uncertain = true
+			if resultErr == nil {
+				return
+			}
+			if dailySubmissionRejected(path, resultErr) {
+				// "Already checked in" settles the day, so that record stays.
+				if apiErr, ok := resultErr.(*apiCallError); !ok || apiErr.code != 1001 && apiErr.code != 10001 {
+					submit.refused()
+				}
+				return
+			}
+			submit.uncertain = true
+			if submit.automatic {
 				// Do not expose this as a retryable API error to the existing
 				// daily action flow. The host may have sent the mutation.
 				resultErr = fmt.Errorf("scheduled daily submission outcome unknown: %w", resultErr)
 			}
 		}()
 	}
-	reply, err := call("host.http.do", rawReq)
+	reply, err := callHostHTTP(ctx, callbackID, call, hostReq)
 	// Cancellation stops future requests, but must not erase an explicit
-	// response to a scheduled mutation the host already sent.
-	if submit == nil && ctx.Err() != nil {
+	// response to a mutation the host already sent.
+	if submit == nil && ctx.Err() != nil && err != nil {
 		return nil, failure("request_cancelled", "WorkBuddy request was cancelled", 408)
 	}
 	if err != nil {
@@ -1128,11 +1265,11 @@ func callWorkBuddyAPI(ctx context.Context, rec hostAuthRecord, callbackID string
 	if status >= 500 || status == http.StatusRequestTimeout || status == http.StatusTooManyRequests {
 		return nil, &apiCallError{status: status, message: fmt.Sprintf("WorkBuddy upstream HTTP %d", status)}
 	}
-	if len(rawBody) == 0 {
+	if len(rawBody) == 0 || bytes.Equal(rawBody, []byte("null")) {
 		if status < 200 || status >= 300 {
 			return nil, &apiCallError{status: status, message: fmt.Sprintf("WorkBuddy upstream HTTP %d", status)}
 		}
-		return nil, nil
+		return nil, &apiCallError{status: status, unreadable: true, message: "WorkBuddy returned an empty response"}
 	}
 
 	var wrapped struct {
@@ -1165,6 +1302,10 @@ func callWorkBuddyAPI(ctx context.Context, rec hostAuthRecord, callbackID string
 		return nil, &apiCallError{status: status, code: code, message: msg}
 	}
 
+	if path == dailyCheckinPath && !checkinConfirmed(rawBody, wrapped.Data) {
+		return nil, &apiCallError{status: status, unreadable: true, message: "WorkBuddy did not confirm the check-in"}
+	}
+
 	payload := rawBody
 	trimmedData := bytes.TrimSpace(wrapped.Data)
 	if len(trimmedData) > 0 && !bytes.Equal(trimmedData, []byte("null")) {
@@ -1179,8 +1320,13 @@ func callWorkBuddyAPI(ctx context.Context, rec hostAuthRecord, callbackID string
 }
 
 func isAPIUnauthorized(err error) bool {
-	apiErr, ok := err.(*apiCallError)
-	return ok && (apiErr.status == http.StatusUnauthorized || apiErr.invalidToken)
+	if apiErr, ok := err.(*apiCallError); ok {
+		return apiErr.status == http.StatusUnauthorized || apiErr.invalidToken
+	}
+	if upstream, ok := err.(*upstreamError); ok {
+		return upstream.status == http.StatusUnauthorized || upstream.invalidToken
+	}
+	return false
 }
 
 func toPublicError(err error) error {

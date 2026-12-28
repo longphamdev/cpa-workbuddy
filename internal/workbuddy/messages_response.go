@@ -19,11 +19,12 @@ type messagesBlock struct {
 	inputDelta bool
 	inputEmpty bool
 	signed     bool
+	citations  []json.RawMessage
 }
 
 // consumeMessagesStream preserves native event order. Only aggregation retains
 // text, signatures and argument bodies; streaming retains bounded protocol state.
-func consumeMessagesStream(read func() ([]byte, bool, error), model string, emit func([]byte) error) ([]byte, error) {
+func consumeMessagesStream(read func() ([]byte, bool, error), model string, names toolNames, emit func([]byte) error) ([]byte, error) {
 	malformed := func() error {
 		return failure("upstream_stream_malformed", "WorkBuddy returned an invalid Messages stream", 502)
 	}
@@ -88,7 +89,7 @@ func consumeMessagesStream(read func() ([]byte, bool, error), model string, emit
 			if chatClientRejected(chunk) {
 				return false, failure("upstream_client_version_rejected", "WorkBuddy client version rejected", 502)
 			}
-			return false, failure("upstream_stream_error", "WorkBuddy Messages stream failed", 502)
+			return false, chatStreamFailure(event.data, "WorkBuddy Messages stream failed")
 		}
 		if !validKind || event.name != "" && event.name != kind {
 			return false, malformed()
@@ -150,6 +151,13 @@ func consumeMessagesStream(read func() ([]byte, bool, error), model string, emit
 				if err := charge(512 + len(blockKind)); err != nil {
 					return false, err
 				}
+				if blockKind == "tool_use" {
+					name := compatibilityString(fields["name"])
+					if original := names.restore(name); original != name {
+						fields["name"], _ = json.Marshal(original)
+						chunk["content_block"], _ = json.Marshal(fields)
+					}
+				}
 				block = &messagesBlock{kind: blockKind}
 				if emit == nil {
 					block.fields = make(map[string]json.RawMessage)
@@ -195,6 +203,9 @@ func consumeMessagesStream(read func() ([]byte, bool, error), model string, emit
 						return false, err
 					}
 					toolIDs[id] = true
+				case "server_tool_use", "mcp_tool_use":
+					input := bytes.TrimSpace(fields["input"])
+					block.inputEmpty = len(input) == 0 || len(input) >= 2 && input[0] == '{' && len(bytes.TrimSpace(input[1:len(input)-1])) == 0
 				case "redacted_thinking":
 					if !messagesString(fields["data"], true) {
 						return false, malformed()
@@ -234,15 +245,20 @@ func consumeMessagesStream(read func() ([]byte, bool, error), model string, emit
 						}
 						key = "signature"
 					case "input_json_delta":
-						if block.kind != "tool_use" {
+						if block.kind != "tool_use" && block.kind != "server_tool_use" && block.kind != "mcp_tool_use" {
 							return false, malformed()
 						}
 						key = "partial_json"
+					case "citations_delta":
+						if _, ok := messagesObject(delta["citation"]); !ok || block.kind != "text" {
+							return false, malformed()
+						}
+						key = "citation"
 					default:
 						return false, unsupported()
 					}
 					text, ok := messagesText(delta[key])
-					if !ok {
+					if !ok && key != "citation" {
 						return false, malformed()
 					}
 					for field, value := range delta {
@@ -260,13 +276,17 @@ func consumeMessagesStream(read func() ([]byte, bool, error), model string, emit
 					}
 					if emit == nil {
 						n := len(text)
-						if key != "partial_json" {
+						if key == "citation" {
+							n = len(delta[key]) + 1
+						} else if key != "partial_json" {
 							n = chatEncodedTextSize(text)
 						}
 						if err := charge(n); err != nil {
 							return false, err
 						}
 						switch key {
+						case "citation":
+							block.citations = append(block.citations, delta[key])
 						case "partial_json":
 							block.input.WriteString(text)
 						case "signature":
@@ -321,9 +341,27 @@ func consumeMessagesStream(read func() ([]byte, bool, error), model string, emit
 			return false, unsupported()
 		}
 		if emit == nil {
+			// Streaming forwards extra event fields, so a complete response keeps
+			// them too. Pings are transport only and have nowhere to put them.
+			extra := make(map[string]json.RawMessage)
 			for key, value := range chunk {
-				if !messagesEventField(kind, key) && chatHasJSONValue(value) {
+				if messagesEventField(kind, key) || !chatHasJSONValue(value) || kind == "ping" {
+					continue
+				}
+				if messagesReservedField(key) {
 					return false, unsupported()
+				}
+				extra[key] = value
+			}
+			if len(extra) > 0 {
+				target := top
+				if strings.HasPrefix(kind, "content_block_") {
+					var index int
+					_ = json.Unmarshal(chunk["index"], &index)
+					target = blocks[index].fields
+				}
+				if err := merge(target, extra); err != nil {
+					return false, err
 				}
 			}
 		} else {
@@ -386,7 +424,12 @@ func consumeMessagesStream(read func() ([]byte, bool, error), model string, emit
 			if block.kind == "thinking" {
 				block.fields["signature"], _ = json.Marshal(block.signature.String())
 			}
-		case "tool_use":
+			if len(block.citations) > 0 {
+				var citations []json.RawMessage
+				_ = json.Unmarshal(block.fields["citations"], &citations)
+				block.fields["citations"], _ = json.Marshal(append(citations, block.citations...))
+			}
+		case "tool_use", "server_tool_use", "mcp_tool_use":
 			if block.inputDelta {
 				block.fields["input"] = json.RawMessage(block.input.Bytes())
 			}
@@ -444,6 +487,17 @@ func messagesEventField(kind, key string) bool {
 		return key == "index"
 	case "message_delta":
 		return key == "delta" || key == "usage"
+	}
+	return false
+}
+
+// messagesReservedField names the fields that give a response its meaning. An
+// event must not replace them through an unexpected position.
+func messagesReservedField(key string) bool {
+	switch key {
+	case "id", "type", "role", "model", "content", "stop_reason", "stop_sequence", "usage", "message", "delta", "index", "content_block",
+		"name", "input", "text", "thinking", "signature", "data", "citations":
+		return true
 	}
 	return false
 }

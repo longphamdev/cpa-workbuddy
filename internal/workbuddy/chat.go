@@ -21,8 +21,19 @@ type executorStreamResponse struct {
 }
 
 type streamReference struct {
-	StreamID string `json:"stream_id"`
-	Error    string `json:"error,omitempty"`
+	StreamID    string             `json:"stream_id"`
+	Error       string             `json:"error,omitempty"`
+	ErrorDetail *streamErrorDetail `json:"error_detail,omitempty"`
+}
+
+// streamErrorDetail lets CPA apply status, cooldown and failover rules to a
+// failed stream. Hosts without support for it still read streamReference.Error.
+type streamErrorDetail struct {
+	Code              string `json:"code"`
+	Message           string `json:"message"`
+	HTTPStatus        int    `json:"http_status,omitempty"`
+	RetryAfterSeconds int64  `json:"retry_after_seconds,omitempty"`
+	CredentialScoped  bool   `json:"credential_scoped,omitempty"`
 }
 
 type chatLease struct {
@@ -58,6 +69,25 @@ func hostRPC(call func(string, []byte) ([]byte, error), method string, req, targ
 	return nil
 }
 
+func requestCancelledFailure() error {
+	return failure("request_cancelled", "WorkBuddy request was cancelled or expired", 408)
+}
+
+func isRequestCancelled(err error) bool {
+	detail, ok := errors.AsType[*Error](err)
+	return ok && detail.Code == "request_cancelled"
+}
+
+// hostRPCContext preserves cancellation as the request outcome when the host
+// returns an error because the pending callback was cancelled or expired.
+func hostRPCContext(ctx context.Context, call func(string, []byte) ([]byte, error), method string, req, target any) error {
+	err := hostRPC(call, method, req, target)
+	if err != nil && ctx != nil && ctx.Err() != nil {
+		return requestCancelledFailure()
+	}
+	return err
+}
+
 func (lease *chatLease) closeUpstream() error {
 	lease.upOnce.Do(func() {
 		lease.upErr = hostRPC(lease.call, "host.http.stream_close", streamReference{StreamID: lease.upstream}, nil)
@@ -73,6 +103,12 @@ func (lease *chatLease) closeDownstream(err error) error {
 		ref := streamReference{StreamID: lease.downstream}
 		if err != nil {
 			ref.Error = err.Error()
+			// A cancelled request says nothing about the account, so it carries
+			// no status that the host could turn into a cooldown.
+			if detail, ok := errors.AsType[*Error](err); ok && detail.Code != "request_cancelled" {
+				seconds, _ := detail.RetryAfterSeconds()
+				ref.ErrorDetail = &streamErrorDetail{detail.Code, detail.Message, detail.HTTPStatus, seconds, detail.CredentialScoped}
+			}
 		}
 		lease.downErr = hostRPC(lease.call, "host.stream.close", ref, nil)
 	})
@@ -101,7 +137,7 @@ func (lease *chatLease) read(ctx context.Context) ([]byte, bool, error) {
 		Error   string `json:"error"`
 		Done    bool   `json:"done"`
 	}
-	if err := hostRPC(lease.call, "host.http.stream_read", streamReference{StreamID: lease.upstream}, &chunk); err != nil {
+	if err := hostRPCContext(ctx, lease.call, "host.http.stream_read", streamReference{StreamID: lease.upstream}, &chunk); err != nil {
 		return nil, true, err
 	}
 	if ctx.Err() != nil {
@@ -113,7 +149,17 @@ func (lease *chatLease) read(ctx context.Context) ([]byte, bool, error) {
 	return chunk.Payload, chunk.Done, nil
 }
 
-func (s *Service) execute(ctx context.Context, method string, raw []byte, call func(string, []byte) ([]byte, error)) (any, error) {
+// settleChat keeps what a finished response proved. A 200 status alone proves
+// nothing, because WorkBuddy can still refuse the request inside the stream.
+func (s *Service) settleChat(req executorRequest, prepared preparedChat, err error) {
+	if detail, ok := errors.AsType[*Error](err); ok {
+		s.recordModelCooldown(req.AuthID, req.Model, detail)
+	} else if err == nil && !prepared.messages {
+		s.compatibility.remember(prepared.key, prepared.strategy)
+	}
+}
+
+func (s *Service) execute(ctx context.Context, method string, raw []byte, call func(string, []byte) ([]byte, error)) (_ any, resultErr error) {
 	if method == "executor.identifier" {
 		var req struct{}
 		if err := decode(raw, &req); err != nil {
@@ -144,6 +190,27 @@ func (s *Service) execute(ctx context.Context, method string, raw []byte, call f
 		finish()
 		return nil, err
 	}
+	siteID := prepared.key.site
+	if siteID == "" {
+		siteID = "workbuddy"
+	}
+	factor, free := recordedCreditRate(prepared.catalog)
+	sentAt, recorded, release := time.Now(), false, finish
+	// Hold the service open until a failed request is counted.
+	finish = func() {}
+	defer func() {
+		if recorded {
+			return
+		}
+		if resultErr != nil {
+			s.usage.record(UsageEvent{
+				AuthIndex: req.AuthID, Site: siteID, Model: prepared.upstreamModel, Streaming: streaming,
+				Status: "error", DurationMs: time.Since(sentAt).Milliseconds(),
+				CreditFactor: factor, IsFree: free, Error: resultErr.Error(),
+			})
+		}
+		release()
+	}()
 	signatureCorrected := false
 	const maxChatAttempts = 4
 	for range maxChatAttempts {
@@ -152,7 +219,7 @@ func (s *Service) execute(ctx context.Context, method string, raw []byte, call f
 			Headers    map[string][]string `json:"headers"`
 			StreamID   string              `json:"stream_id"`
 		}
-		if err := hostRPC(call, "host.http.do_stream", prepared.request, &opened); err != nil {
+		if err := hostRPCContext(ctx, call, "host.http.do_stream", prepared.request, &opened); err != nil {
 			finish()
 			return nil, err
 		}
@@ -204,6 +271,12 @@ func (s *Service) execute(ctx context.Context, method string, raw []byte, call f
 			closeErr := cleanup()
 			if readErr != nil {
 				finish()
+				if isRequestCancelled(readErr) {
+					if closeErr != nil {
+						lease.reportCleanup("upstream", closeErr)
+					}
+					return nil, requestCancelledFailure()
+				}
 				return nil, errors.Join(s.noteModelCooldown(req.AuthID, req.Model, chatHTTPFailure(opened.StatusCode, opened.Headers, body)), readErr, closeErr)
 			}
 			if closeErr != nil {
@@ -242,27 +315,27 @@ func (s *Service) execute(ctx context.Context, method string, raw []byte, call f
 			finish()
 			return nil, errors.Join(failure("request_cancelled", "WorkBuddy request was cancelled or expired", 408), closeErr)
 		}
-		if !prepared.messages {
-			s.compatibility.remember(prepared.key, prepared.strategy)
-		}
 		prepared.body = nil
 		prepared.request.Body = nil
 		read := func() ([]byte, bool, error) { return lease.read(ctx) }
 		startedAt := time.Now()
-		siteID := prepared.key.site
-		if siteID == "" {
-			siteID = "workbuddy"
-		}
-		factor := s.lookupModelCreditFactor(siteID, req.Model)
+		recorded = true
 		if !streaming {
 			payload, parseErr := prepared.consume(read, nil)
+			s.settleChat(req, prepared, parseErr)
 			closeErr := cleanup()
-			finish()
+			defer release()
 			status := "success"
 			var errText string
+			var resultErr error
 			if parseErr != nil || closeErr != nil {
 				status = "error"
-				errText = errors.Join(parseErr, closeErr).Error()
+				if isRequestCancelled(parseErr) {
+					resultErr = requestCancelledFailure()
+				} else {
+					resultErr = errors.Join(parseErr, closeErr)
+				}
+				errText = resultErr.Error()
 			}
 			tokUsage, _ := extractTokenUsageFromPayload(payload)
 			estCredits := 0.0
@@ -278,17 +351,18 @@ func (s *Service) execute(ctx context.Context, method string, raw []byte, call f
 				DurationMs:       time.Since(startedAt).Milliseconds(),
 				Usage:            tokUsage,
 				CreditFactor:     factor,
+				IsFree:           free,
 				EstimatedCredits: estCredits,
 				Error:            errText,
 			})
-			if parseErr != nil || closeErr != nil {
-				return nil, errors.Join(parseErr, closeErr)
+			if resultErr != nil {
+				return nil, resultErr
 			}
 			return ExecutorResponse{Payload: payload, Headers: map[string][]string{"Content-Type": {"application/json"}}}, nil
 		}
 		downstreamID := req.StreamID
 		go func() {
-			defer finish()
+			defer release()
 			var streamUsage TokenUsage
 			_, streamErr := prepared.consume(read, func(payload []byte) error {
 				if ctx.Err() != nil {
@@ -297,11 +371,12 @@ func (s *Service) execute(ctx context.Context, method string, raw []byte, call f
 				if u, ok := extractTokenUsageFromPayload(payload); ok {
 					streamUsage = mergeTokenUsage(streamUsage, u)
 				}
-				return hostRPC(call, "host.stream.emit", struct {
+				return hostRPCContext(ctx, call, "host.stream.emit", struct {
 					StreamID string `json:"stream_id"`
 					Payload  []byte `json:"payload"`
 				}{downstreamID, payload}, nil)
 			})
+			s.settleChat(req, prepared, streamErr)
 			status := "success"
 			var errText string
 			estCredits := factor
@@ -319,6 +394,7 @@ func (s *Service) execute(ctx context.Context, method string, raw []byte, call f
 				DurationMs:       time.Since(startedAt).Milliseconds(),
 				Usage:            streamUsage,
 				CreditFactor:     factor,
+				IsFree:           free,
 				EstimatedCredits: estCredits,
 				Error:            errText,
 			})

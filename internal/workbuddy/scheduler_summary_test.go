@@ -24,37 +24,37 @@ func TestSummarizeDailyResultsReportsProgressAndAllOutcomes(t *testing.T) {
 			name:     "window in progress shows processed and pending totals",
 			results:  results("claimed", "claimed", "claimed"),
 			progress: schedulerSummaryProgress{total: 6, pending: 3},
-			want:     []string{"窗口进行中", "已处理 3/6 个账号", "新签到 3", "已签到 0", "失败 0", "待执行 3"},
+			want:     []string{"Window open", "Processed 3/6", "New check-ins: 3", "Already checked in: 0", "Failed: 0", "Pending: 3"},
 		},
 		{
 			name:     "finished window accounts for every outcome",
 			results:  results("claimed", "done", "failed", "inactive", "ineligible", "pending"),
 			progress: schedulerSummaryProgress{total: 6},
-			want:     []string{"共 6 个账号", "新签到 1", "已签到 1", "失败 1", "活动未开启 1", "不可用 1", "待签到 1"},
+			want:     []string{"Accounts: 6", "New check-ins: 1", "Already checked in: 1", "Failed: 1", "Inactive: 1", "Ineligible: 1", "Not checked in: 1"},
 		},
 		{
 			name:     "skipped accounts are counted apart from results",
 			results:  results("claimed"),
 			progress: schedulerSummaryProgress{total: 3, pending: 1},
-			want:     []string{"已处理 2/3 个账号", "新签到 1", "跳过 1", "待执行 1"},
+			want:     []string{"Processed 2/3", "New check-ins: 1", "Skipped: 1", "Pending: 1"},
 		},
 		{
 			name:     "missed accounts are counted at window close",
 			results:  results("claimed", "done"),
 			progress: schedulerSummaryProgress{total: 4, missed: 2},
-			want:     []string{"共 4 个账号", "新签到 1", "已签到 1", "未执行 2"},
+			want:     []string{"Accounts: 4", "New check-ins: 1", "Already checked in: 1", "Missed: 2"},
 		},
 		{
 			name:     "window with no executed accounts is explicit",
 			results:  nil,
 			progress: schedulerSummaryProgress{total: 3, missed: 3},
-			want:     []string{"窗口已结束", "共 3 个账号均未执行"},
+			want:     []string{"Window closed", "Accounts: 3; none processed"},
 		},
 		{
 			name:     "no accounts",
 			results:  nil,
 			progress: schedulerSummaryProgress{},
-			want:     []string{"无可用账号"},
+			want:     []string{"No accounts available"},
 		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -66,10 +66,10 @@ func TestSummarizeDailyResultsReportsProgressAndAllOutcomes(t *testing.T) {
 			}
 		})
 	}
-	if got := summarizeDailyResults(nil, errors.New("probe failed"), schedulerSummaryProgress{}); !strings.Contains(got, "执行失败: probe failed") {
+	if got := summarizeDailyResults(nil, errors.New("probe failed"), schedulerSummaryProgress{}); !strings.Contains(got, "Run failed: probe failed") {
 		t.Errorf("error summary: %q", got)
 	}
-	if got := summarizeDailyResults(results("claimed"), errors.New("probe failed"), schedulerSummaryProgress{total: 1}); !strings.Contains(got, "新签到 1") || !strings.Contains(got, "最后一次检查账号失败: probe failed") {
+	if got := summarizeDailyResults(results("claimed"), errors.New("probe failed"), schedulerSummaryProgress{total: 1}); !strings.Contains(got, "New check-ins: 1") || !strings.Contains(got, "Last account check failed: probe failed") {
 		t.Errorf("partial error summary: %q", got)
 	}
 }

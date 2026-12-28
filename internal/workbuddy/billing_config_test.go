@@ -238,8 +238,8 @@ func (h *fakeHostHarness) call(method string, raw []byte) ([]byte, error) {
 			return nil, err
 		}
 		h.mu.Lock()
+		defer h.mu.Unlock()
 		rec, ok := h.authMap[req.AuthIndex]
-		h.mu.Unlock()
 		if !ok {
 			return json.Marshal(map[string]any{"ok": false, "error": map[string]any{"code": "not_found", "message": "not found"}})
 		}
@@ -430,10 +430,10 @@ func TestCNIntlCheckinAndQuotaRPC(t *testing.T) {
 	if len(quotaResp.Groups) != 1 || len(quotaResp.Groups[0].Buckets) != 2 {
 		t.Fatalf("expected exactly 2 quota buckets (standard + extra, no total), got %+v", quotaResp.Groups)
 	}
-	if quotaResp.Groups[0].Buckets[0].Window != "标准额度" || quotaResp.Groups[0].Buckets[1].Window != "额外额度" {
+	if quotaResp.Groups[0].Buckets[0].Window != "Standard quota" || quotaResp.Groups[0].Buckets[1].Window != "Extra quota" {
 		t.Fatalf("unexpected bucket windows: %+v", quotaResp.Groups[0].Buckets)
 	}
-	if !strings.HasPrefix(quotaResp.Groups[0].Buckets[0].Description, "标准 ") || !strings.HasPrefix(quotaResp.Groups[0].Buckets[1].Description, "额外 ") {
+	if !strings.HasPrefix(quotaResp.Groups[0].Buckets[0].Description, "Standard ") || !strings.HasPrefix(quotaResp.Groups[0].Buckets[1].Description, "Extra ") {
 		t.Fatalf("expected title-first bucket descriptions, got %+v", quotaResp.Groups[0].Buckets)
 	}
 
@@ -454,7 +454,7 @@ func TestCNIntlCheckinAndQuotaRPC(t *testing.T) {
 	}
 	// 4. Control panel /panel and /dashboard routes
 	panelRes, err := s.HandleManagement(context.Background(), "cb-panel", h.call, http.MethodGet, "/v0/resource/plugins/cpa-workbuddy/panel", url.Values{}, nil, "0.2.4")
-	if err != nil || panelRes.StatusCode != 200 || !strings.Contains(string(panelRes.Body), "WorkBuddy 控制面板") {
+	if err != nil || panelRes.StatusCode != 200 || !strings.Contains(string(panelRes.Body), "WorkBuddy Control Panel") {
 		t.Fatalf("unexpected /panel response: status=%d err=%v", panelRes.StatusCode, err)
 	}
 	dashRes, err := s.HandleManagement(context.Background(), "cb-dash", h.call, http.MethodGet, "/v0/management/plugins/cpa-workbuddy/dashboard", url.Values{}, nil, "0.2.4")
@@ -517,7 +517,7 @@ func TestCheckinDoesNotFabricateMissingCredit(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if res.Outcome != "claimed" || res.Credit != 0 || res.Message != "签到成功" {
+	if res.Outcome != "claimed" || res.Credit != 0 || res.Message != "Checked in successfully" {
 		t.Fatalf("expected claimed without fabricated credit: %+v", res)
 	}
 }
@@ -572,7 +572,7 @@ func TestIntlCheckin401RequiresOfficialClient(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if res.Outcome != "ineligible" || !strings.Contains(res.Message, "官方客户端") {
+	if res.Outcome != "ineligible" || !strings.Contains(res.Message, "official client") {
 		t.Fatalf("expected official-client-only ineligible result: %+v", res)
 	}
 }

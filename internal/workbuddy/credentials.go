@@ -292,12 +292,19 @@ func authFromCredential(stored credential, metadata map[string]any) (AuthData, e
 		return AuthData{}, failure("internal_error", "cannot encode browser credentials", 500)
 	}
 	maps.Copy(metadata, own)
-	metadata["refresh_interval_seconds"] = int64(refreshLead / time.Second)
+	for _, key := range []string{"refresh_interval_seconds", "refreshIntervalSeconds", "refresh_interval", "refreshInterval", "last_refresh", "lastRefresh", "last_refreshed_at", "lastRefreshedAt"} {
+		delete(metadata, key)
+	}
+	now := time.Now().UTC()
+	interval := max(stored.ExpiresAt.Sub(now)/2, refreshIntervalMin)
+	metadata["refresh_interval_seconds"] = int64(interval / time.Second)
+	metadata["last_refreshed_at"] = now.Format(time.RFC3339Nano)
 	disabled, _ := metadata["disabled"].(bool)
 	proxy, _ := metadata["proxy_url"].(string)
+	nextRefresh := stored.ExpiresAt.Add(-refreshLead)
 	return AuthData{
 		Provider: provider, ID: id, FileName: stored.FileName, Label: label, ProxyURL: proxy, Disabled: disabled,
-		StorageJSON: raw, Metadata: metadata,
+		StorageJSON: raw, Metadata: metadata, NextRefreshAfter: nextRefresh,
 		Attributes: map[string]string{"site": stored.Site, "uid": stored.UID, "scope": scope},
 	}, nil
 }

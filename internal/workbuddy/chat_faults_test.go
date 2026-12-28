@@ -18,7 +18,7 @@ func TestExecutionFaultClassesAndSafeRetryHints(t *testing.T) {
 		wantStatus                  int
 	}{
 		{"restriction", 403, `{"code":11140,"msg":"request illegal","account":{"access_token":"private-access"}}`, "", "account_restricted", "11140", 403},
-		{"credits", 400, `{"error":{"data":{"code":"14018"}}}`, "", "credit_package_exhausted", "14018", 400},
+		{"credits", 400, `{"error":{"data":{"code":"14018"}}}`, "", "credit_package_exhausted", "14018", 429},
 		{"version", 400, `{"code":10085,"msg":"private response"}`, "", "client_version_rejected", "10085", 502},
 		{"context", 400, `{"error":{"code":"context_length_exceeded","message":"private request"}}`, "", "context_length_exceeded", "", 400},
 		{"permission", 403, `{"code":11170,"msg":"model access denied"}`, "", "model_permission_denied", "11170", 403},

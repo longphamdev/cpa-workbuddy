@@ -1,10 +1,10 @@
 <!doctype html>
-<html lang="zh-CN" translate="no" class="notranslate">
+<html lang="en-US" translate="no" class="notranslate">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="google" content="notranslate">
-  <title>WorkBuddy 控制面板</title>
+  <title>WorkBuddy Control Panel</title>
   <style>
     /* ==========================================================================
        CPA Management Center Design Tokens (Warm Light / Pure White / Warm Dark)
@@ -470,6 +470,7 @@
 
     /* Unified Navigation & Utility Dock */
     .nav-dock {
+      flex-wrap: wrap;
       display: flex;
       align-items: center;
       justify-content: space-between;
@@ -852,6 +853,7 @@
     }
 
     .strip-hero-value-row {
+      flex-wrap: wrap;
       display: flex;
       align-items: baseline;
       gap: 10px;
@@ -903,9 +905,7 @@
       font-size: 11.5px;
       color: var(--text-secondary);
       font-variant-numeric: tabular-nums;
-      white-space: nowrap;
-      overflow: hidden;
-      text-overflow: ellipsis;
+      overflow-wrap: anywhere;
     }
 
     .strip-cells {
@@ -974,9 +974,7 @@
       font-size: 11px;
       color: var(--text-tertiary);
       font-variant-numeric: tabular-nums;
-      white-space: nowrap;
-      overflow: hidden;
-      text-overflow: ellipsis;
+      overflow-wrap: anywhere;
     }
 
     /* Credential Pool Status Dots (1 dot per credential, colored by real health) */
@@ -1579,6 +1577,7 @@
 
     .meter-label-row {
       display: flex;
+      flex-wrap: wrap;
       align-items: baseline;
       justify-content: space-between;
       gap: 8px;
@@ -1651,6 +1650,7 @@
     /* Card Footer */
     .cred-footer {
       display: flex;
+      flex-wrap: wrap;
       align-items: center;
       justify-content: space-between;
       gap: 8px;
@@ -1664,7 +1664,7 @@
       align-items: center;
       gap: 6px;
       min-width: 0;
-      flex: 1 1 auto;
+      flex: 1 1 100%;
       font-size: 11.5px;
       color: var(--text-tertiary);
     }
@@ -1822,6 +1822,7 @@
       pointer-events: auto;
       display: inline-flex;
       align-items: center;
+      flex-wrap: wrap;
       justify-content: center;
       gap: 10px;
       padding: 6px 8px 6px 14px;
@@ -1839,9 +1840,7 @@
       font-weight: 600;
       font-variant-numeric: tabular-nums;
       color: var(--text-secondary);
-      white-space: nowrap;
-      overflow: hidden;
-      text-overflow: ellipsis;
+      overflow-wrap: anywhere;
       max-width: 220px;
     }
     .floating-bar-status.is-warning { color: var(--amber-text); }
@@ -2424,6 +2423,7 @@
 
     .modal-header {
       display: flex;
+      flex-wrap: wrap;
       align-items: center;
       justify-content: space-between;
       gap: 12px;
@@ -2450,9 +2450,7 @@
       font-weight: 700;
       letter-spacing: -0.015em;
       color: var(--text-primary);
-      overflow: hidden;
-      text-overflow: ellipsis;
-      white-space: nowrap;
+      overflow-wrap: anywhere;
     }
 
     .modal-close-btn {
@@ -2820,6 +2818,11 @@
       font-size: 11.5px;
       color: var(--text-tertiary);
     }
+    .transfer-preview-warning {
+      flex: 1 0 100%;
+      font-size: 11.5px;
+      color: var(--warning-text);
+    }
 
     /* ==========================================================================
        Notifications (CPAMC NotificationContainer top-center style)
@@ -3028,6 +3031,20 @@
     }
 
     @media (max-width: 480px) {
+      .segment {
+        padding: 0 6px;
+        gap: 3px;
+      }
+      .cred-list-row .cred-actions {
+        grid-column: 1 / -1;
+        grid-row: 4;
+      }
+      .cred-list-row .cred-list-daily {
+        grid-column: 1 / -1;
+      }
+      .floating-bar {
+        border-radius: 16px;
+      }
       .field-row {
         grid-template-columns: minmax(0, 1fr);
         align-items: stretch;
@@ -3063,17 +3080,17 @@
       <div class="masthead-top">
         <div class="masthead-title-block">
           <div class="title-line">
-            <h1 class="page-title">WorkBuddy 控制面板</h1>
+            <h1 class="page-title">WorkBuddy Control Panel</h1>
             <span id="pluginVersion" class="version-pill">v--</span>
           </div>
           <p id="headerMeta" class="page-meta">
-            <span class="meta-muted">等待连接 CPA 管理接口</span>
+            <span class="meta-muted">Waiting for the CPA management API</span>
           </p>
         </div>
       </div>
 
       <div class="nav-dock">
-        <nav id="tabsStrip" class="tabs-strip" aria-label="控制台导航">
+        <nav id="tabsStrip" class="tabs-strip" aria-label="Control Panel navigation">
           <span id="tabIndicator" class="tab-indicator" aria-hidden="true"></span>
           <button type="button" class="tab active" data-tab="overview" onclick="switchTab('overview')">
             <svg class="icon tab-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
@@ -3082,7 +3099,7 @@
               <rect x="3" y="14" width="7" height="7" rx="1.5"/>
               <rect x="14" y="14" width="7" height="7" rx="1.5"/>
             </svg>
-            <span>概览与凭证</span>
+            <span>Overview &amp; Credentials</span>
             <span id="tabCountOverview" class="tab-count">0</span>
           </button>
           <button type="button" class="tab" data-tab="usage" onclick="switchTab('usage')">
@@ -3091,48 +3108,48 @@
               <line x1="12" y1="20" x2="12" y2="4"/>
               <line x1="6" y1="20" x2="6" y2="14"/>
             </svg>
-            <span>用量与积分统计</span>
+            <span>Usage &amp; Credits</span>
           </button>
           <button type="button" class="tab" data-tab="config" onclick="switchTab('config')">
             <svg class="icon tab-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
               <circle cx="12" cy="12" r="3"/>
               <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/>
             </svg>
-            <span>模型与调度配置</span>
-            <span id="configTabDirtyDot" class="tab-dirty-dot" hidden aria-label="有未保存更改"></span>
+            <span>Models &amp; Scheduling</span>
+            <span id="configTabDirtyDot" class="tab-dirty-dot" hidden aria-label="Unsaved changes"></span>
           </button>
         </nav>
 
         <div class="dock-utilities">
-          <button type="button" id="btnRefreshStatus" class="btn btn-secondary btn-sm" onclick="refreshPanelStatus()" title="刷新全部账号配额、今日状态与调度状态" disabled>
+          <button type="button" id="btnRefreshStatus" class="btn btn-secondary btn-sm" onclick="refreshPanelStatus()" title="Refresh quotas and today's check-in status for all accounts, plus the schedule status" disabled>
             <svg class="icon icon-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
               <polyline points="23 4 23 10 17 10"/>
               <polyline points="1 20 1 14 7 14"/>
               <path d="M3.51 9a9 9 0 0 1 14.85-3.36L23 10M1 14l4.64 4.36A9 9 0 0 0 20.49 15"/>
             </svg>
-            <span>刷新</span>
+            <span>Refresh</span>
           </button>
-          <button type="button" id="scheduleStatusBadge" class="schedule-pill active" onclick="switchTab('config')" title="点击进入配置中心">
+          <button type="button" id="scheduleStatusBadge" class="schedule-pill active" onclick="switchTab('config')" title="Open settings">
             <span class="schedule-dot" aria-hidden="true"></span>
-            <span id="scheduleStatusText">自动调度</span>
+            <span id="scheduleStatusText">Auto schedule</span>
           </button>
-          <button type="button" class="btn btn-secondary btn-sm" onclick="openKeyModal()" title="配置 CPA Management Key">
+          <button type="button" class="btn btn-secondary btn-sm" onclick="openKeyModal()" title="Set the CPA Management Key">
             <svg class="icon icon-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
               <path d="M21 2l-2 2m-7.61 7.61a5.5 5.5 0 1 1-7.778 7.778 5.5 5.5 0 0 1 7.777-7.777zm0 0L15.5 7.5m0 0l3 3L22 7l-3-3m-3.5 3.5L19 4"/>
             </svg>
-            <span>密钥</span>
+            <span>Key</span>
           </button>
-          <button type="button" id="btnAccountMask" class="btn btn-secondary btn-sm" onclick="toggleAccountMasking()" aria-pressed="true" title="切换账号名称脱敏显示">
+          <button type="button" id="btnAccountMask" class="btn btn-secondary btn-sm" onclick="toggleAccountMasking()" aria-pressed="true" title="Toggle account name masking">
             <svg class="icon icon-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
               <path d="M17.94 17.94A10.07 10.07 0 0 1 12 20c-7 0-11-8-11-8a18.45 18.45 0 0 1 5.06-5.94"/>
               <path d="M9.9 4.24A9.12 9.12 0 0 1 12 4c7 0 11 8 11 8a18.5 18.5 0 0 1-2.16 3.19"/>
               <line x1="1" y1="1" x2="23" y2="23"/>
             </svg>
-            <span>脱敏</span>
+            <span>Masked</span>
           </button>
-          <button type="button" id="btnThemeToggle" class="btn btn-secondary btn-sm" onclick="toggleTheme()" title="切换暖白 / 纯白 / 暗色主题">
+          <button type="button" id="btnThemeToggle" class="btn btn-secondary btn-sm" onclick="toggleTheme()" title="Switch themes: Warm / White / Dark">
             <span id="themeIconWrap" aria-hidden="true"></span>
-            <span id="themeLabel">暖白</span>
+            <span id="themeLabel">Warm</span>
           </button>
         </div>
       </div>
@@ -3150,58 +3167,58 @@
         <div class="overview-strip">
           <div class="strip-hero">
             <div class="strip-eyebrow">
-              <span>REMAINING CREDITS · 剩余总积分</span>
+              <span>Remaining credits</span>
               <span id="valCreditsPct">--%</span>
             </div>
             <div class="strip-hero-value-row">
               <div id="valTotalCredits" class="strip-hero-figure">--</div>
-              <span class="strip-hero-unit">积分</span>
+              <span class="strip-hero-unit">credits</span>
             </div>
             <div class="ratio-bar" aria-hidden="true">
               <span id="overviewRatioRemain" class="ratio-seg-remain" style="width:0%"></span>
               <span id="overviewRatioUsed" class="ratio-seg-used" style="width:0%"></span>
             </div>
-            <div id="valCreditsDesc" class="strip-hero-meta">总额度 --</div>
+            <div id="valCreditsDesc" class="strip-hero-meta">Total quota --</div>
           </div>
 
           <div class="strip-cells">
             <div class="strip-cell">
               <div class="cell-label">
-                <span>凭证池状态</span>
+                <span>Credentials</span>
                 <span class="cell-accent-bar" style="--cell-accent: var(--primary-color)"></span>
               </div>
               <div id="valTotalCreds" class="cell-value">--</div>
               <div id="vaultPulse" class="vault-pulse" aria-hidden="true">
                 <span class="pulse-idle-line"></span>
               </div>
-              <div id="valTotalDesc" class="cell-desc">等待加载</div>
+              <div id="valTotalDesc" class="cell-desc">Waiting for data</div>
             </div>
 
             <div class="strip-cell">
               <div class="cell-label">
-                <span>今日签到</span>
+                <span>Today's check-ins</span>
                 <span class="cell-accent-bar" style="--cell-accent: var(--amber-color)"></span>
               </div>
               <div id="valDailyDone" class="cell-value">--</div>
               <div class="cell-inline-actions">
-                <button type="button" id="btnCheckinAll" class="btn btn-secondary btn-xs" onclick="runBatch('国内一键签到', 'workbuddy')" disabled>
-                  <span>国内签到</span>
+                <button type="button" id="btnCheckinAll" class="btn btn-secondary btn-xs" onclick="runBatch('China check-in', 'workbuddy')" disabled>
+                  <span>China check-in</span>
                 </button>
-                <button type="button" id="btnIntlCheckinAll" class="btn btn-secondary btn-xs" onclick="runBatch('国际一键签到', 'workbuddy-ai')" disabled>
-                  <span>国际签到</span>
+                <button type="button" id="btnIntlCheckinAll" class="btn btn-secondary btn-xs" onclick="runBatch('International check-in', 'workbuddy-ai')" disabled>
+                  <span>International check-in</span>
                 </button>
               </div>
-              <div id="valDailyDesc" class="cell-desc">待检测</div>
+              <div id="valDailyDesc" class="cell-desc">Not checked yet</div>
             </div>
 
-            <div class="strip-cell clickable" role="button" tabindex="0" onclick="switchTab('config')" onkeydown="if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); switchTab('config'); }" title="点击进入调度配置">
+            <div class="strip-cell clickable" role="button" tabindex="0" onclick="switchTab('config')" onkeydown="if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); switchTab('config'); }" title="Open schedule settings">
               <div class="cell-label">
-                <span>每日自动调度 (±3h)</span>
+                <span>Daily schedule (±3h)</span>
                 <span class="cell-accent-bar" style="--cell-accent: var(--viz-success)"></span>
               </div>
               <div id="valNextRun" class="cell-value cell-value-sm">--</div>
-              <div id="valScheduleHint" class="cell-desc">基准 09:00 · 点击配置 →</div>
-              <div id="valLastRun" class="cell-desc">尚无执行记录</div>
+              <div id="valScheduleHint" class="cell-desc">Base time 09:00 · Configure →</div>
+              <div id="valLastRun" class="cell-desc">No runs yet</div>
             </div>
           </div>
         </div>
@@ -3212,24 +3229,24 @@
             <line x1="12" y1="9" x2="12" y2="13"/>
             <line x1="12" y1="17" x2="12.01" y2="17"/>
           </svg>
-          <span>当前国内 <code>wb/</code> 与国际 <code>wb-ai/</code> 模型前缀均已关闭，同名模型将在两端账号间共同调度。</span>
+          <span>Both the China <code>wb/</code> and International <code>wb-ai/</code> model prefixes are off. Requests for models with the same name can use accounts from either site.</span>
         </div>
 
         <!-- Streamlined CPAMC Workbench Toolbar -->
         <div class="workbench-bar">
           <div class="workbench-left">
-            <div id="siteSegmented" class="segmented" role="tablist" aria-label="按站点筛选">
+            <div id="siteSegmented" class="segmented" role="tablist" aria-label="Filter by site">
               <span class="segment-indicator" aria-hidden="true"></span>
               <button type="button" class="segment active" data-site="all" onclick="selectSiteFilter('all')" role="tab" aria-selected="true">
-                <span>全部</span>
+                <span>All</span>
                 <span id="siteCntAll" class="segment-count">0</span>
               </button>
               <button type="button" class="segment" data-site="workbuddy" onclick="selectSiteFilter('workbuddy')" role="tab" aria-selected="false">
-                <span>国内</span>
+                <span>China</span>
                 <span id="siteCntCn" class="segment-count">0</span>
               </button>
               <button type="button" class="segment" data-site="workbuddy-ai" onclick="selectSiteFilter('workbuddy-ai')" role="tab" aria-selected="false">
-                <span>国际</span>
+                <span>International</span>
                 <span id="siteCntIntl" class="segment-count">0</span>
               </button>
             </div>
@@ -3239,8 +3256,8 @@
                 <circle cx="11" cy="11" r="8"/>
                 <line x1="21" y1="21" x2="16.65" y2="16.65"/>
               </svg>
-              <input type="search" id="accountSearchInput" name="account-filter" placeholder="搜索账号、套餐或 UID..." autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" enterkeyhint="search" aria-label="搜索账号" data-form-type="other" data-lpignore="true" data-1p-ignore="true" oninput="onAccountSearchInput()">
-              <button type="button" id="btnClearAccountSearch" class="search-clear" hidden onclick="clearAccountSearch()" aria-label="清除搜索">
+              <input type="search" id="accountSearchInput" name="account-filter" placeholder="Account, plan, or UID..." autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" enterkeyhint="search" aria-label="Search accounts" data-form-type="other" data-lpignore="true" data-1p-ignore="true" oninput="onAccountSearchInput()">
+              <button type="button" id="btnClearAccountSearch" class="search-clear" hidden onclick="clearAccountSearch()" aria-label="Clear search">
                 <svg class="icon icon-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
                   <line x1="18" y1="6" x2="6" y2="18"/>
                   <line x1="6" y1="6" x2="18" y2="18"/>
@@ -3250,13 +3267,13 @@
           </div>
 
           <div class="workbench-right">
-            <div id="viewSegmented" class="segmented" role="tablist" aria-label="视图模式">
+            <div id="viewSegmented" class="segmented" role="tablist" aria-label="View mode">
               <span class="segment-indicator" aria-hidden="true"></span>
-              <button type="button" class="segment active" data-view="cards" onclick="selectViewMode('cards')" role="tab" aria-selected="true" title="卡片网格视图">
-                <span>卡片</span>
+              <button type="button" class="segment active" data-view="cards" onclick="selectViewMode('cards')" role="tab" aria-selected="true" title="Card grid">
+                <span>Cards</span>
               </button>
-              <button type="button" class="segment" data-view="list" onclick="selectViewMode('list')" role="tab" aria-selected="false" title="紧凑列表视图">
-                <span>列表</span>
+              <button type="button" class="segment" data-view="list" onclick="selectViewMode('list')" role="tab" aria-selected="false" title="Compact list">
+                <span>List</span>
               </button>
             </div>
 
@@ -3265,28 +3282,28 @@
                 <polyline points="9 11 12 14 22 4"/>
                 <path d="M21 12v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11"/>
               </svg>
-              <span>全选</span>
+              <span>Select all</span>
             </button>
-            <button type="button" id="btnTransferExport" class="btn btn-secondary" onclick="exportSelectedAccounts()" title="导出选中账号为 JSON" disabled>
+            <button type="button" id="btnTransferExport" class="btn btn-secondary" onclick="exportSelectedAccounts()" title="Export selected accounts as JSON" disabled>
               <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
                 <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/>
                 <polyline points="7 10 12 15 17 10"/>
                 <line x1="12" y1="15" x2="12" y2="3"/>
               </svg>
-              <span>导出</span>
+              <span>Export</span>
             </button>
-            <button type="button" id="btnTransferImport" class="btn btn-secondary" onclick="el('transferImportFile').click()" title="从 JSON 文件导入账号">
+            <button type="button" id="btnTransferImport" class="btn btn-secondary" onclick="el('transferImportFile').click()" title="Import accounts from JSON files">
               <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
                 <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/>
                 <polyline points="17 8 12 3 7 8"/>
                 <line x1="12" y1="3" x2="12" y2="15"/>
               </svg>
-              <span>导入</span>
+              <span>Import</span>
             </button>
             <input id="transferImportFile" type="file" accept="application/json,.json" hidden onchange="importAccountsFromFile(event)">
 
-            <button type="button" id="btnRefreshAll" class="btn btn-primary" onclick="refreshAllAccounts()" title="刷新全部账号配额与今日状态" disabled>
-              <span>刷新配额</span>
+            <button type="button" id="btnRefreshAll" class="btn btn-primary" onclick="refreshAllAccounts()" title="Refresh quotas and today's check-in status for all accounts" disabled>
+              <span>Refresh quotas</span>
             </button>
           </div>
         </div>
@@ -3300,8 +3317,8 @@
                 </svg>
               </div>
               <div>
-                <div class="quota-loading-title">正在刷新全局配额</div>
-                <div class="quota-loading-desc">正在向 WorkBuddy 服务探测最新积分与今日签到状态</div>
+                <div class="quota-loading-title">Refreshing all quotas</div>
+                <div class="quota-loading-desc">Asking WorkBuddy for the latest credit balances and check-in status</div>
               </div>
               <div class="quota-loading-bar">
                 <div class="quota-loading-bar-fill"></div>
@@ -3313,7 +3330,7 @@
 
           <div id="credentialsStage" class="slide-stage">
             <div id="credentialsContainer" class="credentials-grid">
-              <div class="empty-state">加载中...</div>
+              <div class="empty-state">Loading...</div>
             </div>
           </div>
         </div>
@@ -3326,33 +3343,33 @@
         <div class="overview-strip">
           <div class="strip-hero">
             <div class="strip-eyebrow">
-              <span>CREDITS POOL · 剩余积分总计</span>
+              <span>Remaining credits</span>
               <span id="usageCreditsPct">--%</span>
             </div>
             <div class="strip-hero-value-row">
               <div id="usageValCredits" class="strip-hero-figure">--</div>
-              <span class="strip-hero-unit">积分</span>
+              <span class="strip-hero-unit">credits</span>
             </div>
             <div class="ratio-bar" aria-hidden="true">
               <span id="usageRatioRemain" class="ratio-seg-remain" style="width:0%"></span>
               <span id="usageRatioUsed" class="ratio-seg-used" style="width:0%"></span>
             </div>
-            <div id="usageValCreditsDesc" class="strip-hero-meta">已用 -- / 总计 --</div>
+            <div id="usageValCreditsDesc" class="strip-hero-meta">Used -- / Total --</div>
           </div>
 
           <div class="strip-cells">
             <div class="strip-cell">
               <div class="cell-label">
-                <span>即将过期积分</span>
+                <span>Credits expiring soon</span>
                 <span class="cell-accent-bar" style="--cell-accent: var(--amber-color)"></span>
               </div>
               <div id="usageValExpiring" class="cell-value">--</div>
-              <div id="usageValExpiringDesc" class="cell-desc">活跃凭证 --</div>
+              <div id="usageValExpiringDesc" class="cell-desc">Active credentials --</div>
             </div>
 
             <div class="strip-cell">
               <div class="cell-label">
-                <span>累计请求 / 成功率</span>
+                <span>Requests / Success rate</span>
                 <span class="cell-accent-bar" style="--cell-accent: var(--viz-success)"></span>
               </div>
               <div id="usageValRequests" class="cell-value">--</div>
@@ -3360,16 +3377,16 @@
                 <span id="usageRatioOk" class="ratio-seg-remain" style="width:0%"></span>
                 <span id="usageRatioFail" class="ratio-seg-fail" style="width:0%"></span>
               </div>
-              <div id="usageValRequestsDesc" class="cell-desc">活跃模型 --</div>
+              <div id="usageValRequestsDesc" class="cell-desc">Active models --</div>
             </div>
 
             <div class="strip-cell">
               <div class="cell-label">
-                <span>Token 消耗总量</span>
+                <span>Token usage</span>
                 <span class="cell-accent-bar" style="--cell-accent: var(--primary-color)"></span>
               </div>
               <div id="usageValTokens" class="cell-value">--</div>
-              <div id="usageValTokensDesc" class="cell-desc">输入 -- · 输出 --</div>
+              <div id="usageValTokensDesc" class="cell-desc">Input -- · Output --</div>
             </div>
           </div>
         </div>
@@ -3381,7 +3398,7 @@
               <polyline points="1 20 1 14 7 14"/>
               <path d="M3.51 9a9 9 0 0 1 14.85-3.36L23 10M1 14l4.64 4.36A9 9 0 0 0 20.49 15"/>
             </svg>
-            <span>刷新统计</span>
+            <span>Refresh stats</span>
           </button>
           <button type="button" id="btnResetUsage" class="btn btn-danger-ghost" onclick="resetUsageStats()">
             <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
@@ -3390,7 +3407,7 @@
               <path d="M10 11v6M14 11v6"/>
               <path d="M9 6V4a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v2"/>
             </svg>
-            <span>重置运行统计</span>
+            <span>Reset all usage stats</span>
           </button>
           <span id="usageGeneratedAt" class="usage-timestamp"></span>
         </div>
@@ -3399,7 +3416,7 @@
           <div class="usage-section-header">
             <h3 class="usage-section-title">
               <span class="section-eyebrow-mark" aria-hidden="true">▍</span>
-              <span>模型用量与积分统计</span>
+              <span>Usage and credits by model</span>
               <span id="usageModelsCount" class="tab-count">0</span>
             </h3>
           </div>
@@ -3410,7 +3427,7 @@
           <div class="usage-section-header">
             <h3 class="usage-section-title">
               <span class="section-eyebrow-mark" aria-hidden="true">▍</span>
-              <span>账号积分与调用分布</span>
+              <span>Credits and requests by account</span>
               <span id="usageAccountsCount" class="tab-count">0</span>
             </h3>
           </div>
@@ -3421,7 +3438,7 @@
           <div class="usage-section-header">
             <h3 class="usage-section-title">
               <span class="section-eyebrow-mark" aria-hidden="true">▍</span>
-              <span>最近请求记录</span>
+              <span>Recent requests</span>
               <span id="usageEventsCount" class="tab-count">0</span>
             </h3>
           </div>
@@ -3438,16 +3455,16 @@
             <div class="section-card-header">
               <span class="section-index-badge">01</span>
               <div class="section-card-heading">
-                <h3 class="section-card-title">模型前缀路由</h3>
-                <p class="section-card-desc">分别控制国内与国际站点的模型列表前缀；关闭前缀后仍向后兼容带前缀的客户端请求。</p>
+                <h3 class="section-card-title">Model prefix routing</h3>
+                <p class="section-card-desc">Set model prefixes separately for China and International. When a site’s prefix is off, CPA registers only the raw model IDs, so clients must use those raw IDs in requests.</p>
               </div>
             </div>
 
             <div class="field-list">
               <div class="field-row">
                 <div class="field-copy">
-                  <label class="field-title" for="cfgCnPrefix">国内模型前缀 (wb/)</label>
-                  <span class="field-hint">关闭后国内列表返回无前缀模型名，请求仍兼容 wb/ 路由</span>
+                  <label class="field-title" for="cfgCnPrefix">China model prefix (wb/)</label>
+                  <span class="field-hint">When off, the China list and CPA registry use raw model IDs without wb/. Use the raw IDs in requests.</span>
                 </div>
                 <div class="field-control">
                   <label class="toggle-switch">
@@ -3459,8 +3476,8 @@
 
               <div class="field-row">
                 <div class="field-copy">
-                  <label class="field-title" for="cfgIntlPrefix">国际模型前缀 (wb-ai/)</label>
-                  <span class="field-hint">关闭后国际列表返回无前缀模型名，请求仍兼容 wb-ai/ 路由</span>
+                  <label class="field-title" for="cfgIntlPrefix">International model prefix (wb-ai/)</label>
+                  <span class="field-hint">When off, the International list and CPA registry use raw model IDs without wb-ai/. Use the raw IDs in requests.</span>
                 </div>
                 <div class="field-control">
                   <label class="toggle-switch">
@@ -3471,8 +3488,8 @@
               </div>
               <div class="field-row">
                 <div class="field-copy">
-                  <label class="field-title" for="cfgSmartAggregation">智能模型聚合与免费优先</label>
-                  <span class="field-hint">将地区与免费后缀模型聚合为干净模型 ID，调度时优先走免费版本并在统计中记录真实模型 ID</span>
+                  <label class="field-title" for="cfgSmartAggregation">Group model variants and prefer free versions</label>
+                  <span class="field-hint">Group regional and free variants under one model ID. Route requests to free variants first and record the actual model ID in usage stats.</span>
                 </div>
                 <div class="field-control">
                   <label class="toggle-switch">
@@ -3483,8 +3500,8 @@
               </div>
               <div class="field-row">
                 <div class="field-copy">
-                  <label class="field-title" for="cfgBlockPaidAfterFree">免费模型降级阻断</label>
-                  <span class="field-hint">记录模型曾为免费的状态；免费标识消失后阻断付费倍率请求，关闭时不记录</span>
+                  <label class="field-title" for="cfgBlockPaidAfterFree">Block charges for previously free models</label>
+                  <span class="field-hint">Track free models and block paid requests if they lose their free status. Turning this off stops tracking.</span>
                 </div>
                 <div class="field-control">
                   <label class="toggle-switch">
@@ -3495,8 +3512,8 @@
               </div>
               <div class="field-row">
                 <div class="field-copy">
-                  <label class="field-title" for="cfgExcludeAutoModels">排除内置自动路由模型</label>
-                  <span class="field-hint">默认隐藏 auto、default-model、max-model；关闭后将一并暴露给客户端使用</span>
+                  <label class="field-title" for="cfgExcludeAutoModels">Hide built-in routing models</label>
+                  <span class="field-hint">By default, clients cannot see auto, default-model, or max-model. Turn this off to make them available.</span>
                 </div>
                 <div class="field-control">
                   <label class="toggle-switch">
@@ -3513,7 +3530,7 @@
                 <line x1="12" y1="9" x2="12" y2="13"/>
                 <line x1="12" y1="17" x2="12.01" y2="17"/>
               </svg>
-              <span>两侧前缀同时关闭时，同名模型将在国内与国际账号之间自动混用调度。</span>
+              <span>When both prefixes are off, requests for models with the same name can use accounts from either site.</span>
             </div>
           </div>
 
@@ -3521,16 +3538,16 @@
             <div class="section-card-header">
               <span class="section-index-badge">02</span>
               <div class="section-card-heading">
-                <h3 class="section-card-title">每日自动签到调度</h3>
-                <p class="section-card-desc">在每日基准时间前后 ±3 小时内为各账号随机分配时段，错开自动签到请求。</p>
+                <h3 class="section-card-title">Daily check-in schedule</h3>
+                <p class="section-card-desc">Stagger check-ins by assigning each account a random time within 3 hours of the daily base time.</p>
               </div>
             </div>
 
             <div class="field-list">
               <div class="field-row">
                 <div class="field-copy">
-                  <label class="field-title" for="cfgAutoEnabled">开启每日自动执行</label>
-                  <span class="field-hint">国内自动签到 +100 积分，国际自动签到 Free 25 / Pro 50 / Pro+ 100 / Ultra 200 积分</span>
+                  <label class="field-title" for="cfgAutoEnabled">Enable daily check-ins</label>
+                  <span class="field-hint">China: +100 credits. International: Free 25 / Pro 50 / Pro+ 100 / Ultra 200 credits</span>
                 </div>
                 <div class="field-control">
                   <label class="toggle-switch">
@@ -3542,8 +3559,8 @@
 
               <div class="field-row">
                 <div class="field-copy">
-                  <label class="field-title" for="cfgAnchorTime">每日基准时间 (24h ±3h 浮动)</label>
-                  <span class="field-hint field-hint-mono" id="windowPreview">浮动触发窗口：06:00 ~ 12:00</span>
+                  <label class="field-title" for="cfgAnchorTime">Daily base time (24h ±3h window)</label>
+                  <span class="field-hint field-hint-mono" id="windowPreview">Check-in window: 06:00 ~ 12:00</span>
                 </div>
                 <div class="field-control">
                   <input type="text" id="cfgAnchorTime" class="cp-input config-time-input" value="09:00" maxlength="5" placeholder="09:00" oninput="onConfigFormInput()">
@@ -3552,7 +3569,7 @@
 
               <div class="field-row full-width">
                 <div class="field-copy">
-                  <span class="field-title">24 小时触发窗口与调度状态</span>
+                  <span class="field-title">24-hour schedule and status</span>
                   <div class="schedule-ruler-wrap" aria-hidden="true">
                     <div id="scheduleRuler" class="schedule-ruler">
                       <span id="rulerBandPrimary" class="schedule-ruler-band" style="left:25%; width:25%;"></span>
@@ -3563,7 +3580,7 @@
                       <span>00:00</span><span>06:00</span><span>12:00</span><span>18:00</span><span>24:00</span>
                     </div>
                   </div>
-                  <span class="field-hint field-hint-mono" id="cfgSchedulerDetail">下次调度（窗口开启或下个账号）：-- · 最近执行：--</span>
+                  <span class="field-hint field-hint-mono" id="cfgSchedulerDetail">Next run (window opens or next account): -- · Last run: --</span>
                 </div>
               </div>
             </div>
@@ -3573,16 +3590,16 @@
             <div class="section-card-header">
               <span class="section-index-badge">03</span>
               <div class="section-card-heading">
-                <h3 class="section-card-title">额度保护</h3>
-                <p class="section-card-desc">按账号比较剩余积分与阈值；低于阈值的账号会跳过需消耗积分的模型请求，交由其他可用账号继续处理，免费模型与阈值为 0 时不受限制。</p>
+                <h3 class="section-card-title">Quota protection</h3>
+                <p class="section-card-desc">When an account falls below the credit threshold, paid requests go to other available accounts. Free models are unaffected. Set the threshold to 0 to disable protection.</p>
               </div>
             </div>
 
             <div class="field-list">
               <div class="field-row">
                 <div class="field-copy">
-                  <label class="field-title" for="cfgMinCreditThreshold">最低剩余积分阈值 (credits)</label>
-                  <span class="field-hint" id="creditGuardPreview">0 表示关闭额度保护</span>
+                  <label class="field-title" for="cfgMinCreditThreshold">Minimum balance (credits)</label>
+                  <span class="field-hint" id="creditGuardPreview">0 disables quota protection</span>
                 </div>
                 <div class="field-control">
                   <input type="number" id="cfgMinCreditThreshold" class="cp-input config-time-input" value="0" min="0" step="0.01" oninput="onConfigFormInput()">
@@ -3591,8 +3608,8 @@
 
               <div class="field-row">
                 <div class="field-copy">
-                  <label class="field-title" for="cfgQuotaGuardTTL">额度缓存有效期 (秒)</label>
-                  <span class="field-hint">缓存期内复用快照且不按单次请求实时扣减，过期后在下一次付费模型请求前重新查询（10–86400）；高频消耗可适当缩短该值或留足阈值余量，查询失败默认放行并记录告警</span>
+                  <label class="field-title" for="cfgQuotaGuardTTL">Quota cache lifetime (seconds)</label>
+                  <span class="field-hint">Reuse the cached balance without deducting credits per request. Once the cache expires (10–86,400 seconds), refresh it before the next paid request. For heavy usage, shorten the cache lifetime or raise the threshold. If the lookup fails, the request proceeds and a warning is logged.</span>
                 </div>
                 <div class="field-control">
                   <input type="number" id="cfgQuotaGuardTTL" class="cp-input config-time-input" value="300" min="10" max="86400" step="1" oninput="onConfigFormInput()">
@@ -3607,16 +3624,16 @@
     <!-- Floating Batch Action Bar (outside page stage) -->
     <div id="batchSelectionBar" class="floating-bar-wrap" hidden>
       <div class="floating-bar">
-        <span id="batchSelectionCount" class="floating-bar-status is-strong">已选 0 个</span>
+        <span id="batchSelectionCount" class="floating-bar-status is-strong">Selected: 0</span>
         <div class="floating-bar-actions">
-          <button type="button" class="btn btn-ghost btn-sm" onclick="clearTransferSelection()">取消</button>
+          <button type="button" class="btn btn-ghost btn-sm" onclick="clearTransferSelection()">Cancel</button>
           <button type="button" id="btnBatchExport" class="btn btn-primary btn-sm" onclick="exportSelectedAccounts()">
             <svg class="icon icon-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
               <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/>
               <polyline points="7 10 12 15 17 10"/>
               <line x1="12" y1="15" x2="12" y2="3"/>
             </svg>
-            <span>导出 JSON</span>
+            <span>Export JSON</span>
           </button>
         </div>
       </div>
@@ -3625,10 +3642,10 @@
     <!-- Floating Config Save Bar (outside page stage) -->
     <div id="configSaveBar" class="floating-bar-wrap" hidden>
       <div class="floating-bar">
-        <span id="configSaveStatus" class="floating-bar-status">配置已同步</span>
+        <span id="configSaveStatus" class="floating-bar-status">Settings synced</span>
         <div class="floating-bar-actions">
-          <button type="button" id="btnResetConfig" class="btn btn-ghost btn-sm" onclick="resetConfigForm()" disabled>重置</button>
-          <button type="button" id="btnSaveConfig" class="btn btn-primary btn-sm" onclick="saveConfig()" disabled>保存并生效</button>
+          <button type="button" id="btnResetConfig" class="btn btn-ghost btn-sm" onclick="resetConfigForm()" disabled>Reset</button>
+          <button type="button" id="btnSaveConfig" class="btn btn-primary btn-sm" onclick="saveConfig()" disabled>Save and apply</button>
         </div>
       </div>
     </div>
@@ -3641,8 +3658,8 @@
   <div id="keyModal" class="modal-backdrop" hidden onclick="if (event.target === this) closeKeyModal()">
     <div class="modal" role="dialog" aria-modal="true" aria-labelledby="keyModalTitle">
       <div class="modal-header">
-        <h2 id="keyModalTitle" class="modal-title">CPA 管理密钥认证</h2>
-        <button type="button" class="modal-close-btn" onclick="closeKeyModal()" aria-label="关闭">
+        <h2 id="keyModalTitle" class="modal-title">CPA Management Key authentication</h2>
+        <button type="button" class="modal-close-btn" onclick="closeKeyModal()" aria-label="Close">
           <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
             <line x1="18" y1="6" x2="6" y2="18"/>
             <line x1="6" y1="6" x2="18" y2="18"/>
@@ -3651,11 +3668,11 @@
       </div>
       <div class="modal-body">
         <p class="modal-desc">
-          未检测到可用的 CPA 登录态或密钥已失效，请输入 CLIProxyAPI 的 Management Key（优先自动从父页面及本地缓存读取）。
+          No valid CPA session or key found. Enter your CLIProxyAPI Management Key. The panel checks the parent page and local cache first.
         </p>
         <div class="password-field">
           <input type="password" id="manualKeyInput" class="cp-input" placeholder="Management Key (Bearer)" autocomplete="current-password">
-          <button type="button" id="btnToggleKeyVis" class="password-toggle" onclick="toggleKeyVisibility()" aria-label="显示或隐藏密钥">
+          <button type="button" id="btnToggleKeyVis" class="password-toggle" onclick="toggleKeyVisibility()" aria-label="Show or hide key">
             <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
               <path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"/>
               <circle cx="12" cy="12" r="3"/>
@@ -3663,7 +3680,7 @@
           </button>
         </div>
         <div class="modal-switch-row">
-          <span>在本浏览器记住密钥</span>
+          <span>Remember key in this browser</span>
           <label class="toggle-switch">
             <input type="checkbox" id="rememberKeyToggle" checked>
             <span class="toggle-slider"></span>
@@ -3673,8 +3690,8 @@
       </div>
       <div class="modal-footer modal-footer-end">
         <div class="modal-footer-actions">
-          <button type="button" class="btn btn-secondary" onclick="closeKeyModal()">取消</button>
-          <button type="button" id="btnSaveKey" class="btn btn-primary" onclick="submitManualKey()">保存并验证</button>
+          <button type="button" class="btn btn-secondary" onclick="closeKeyModal()">Cancel</button>
+          <button type="button" id="btnSaveKey" class="btn btn-primary" onclick="submitManualKey()">Save and verify</button>
         </div>
       </div>
     </div>
@@ -3688,15 +3705,15 @@
     <div class="modal modal-wide" role="dialog" aria-modal="true" aria-labelledby="modelsModalTitle">
       <div class="modal-header">
         <div class="modal-header-left">
-          <h2 id="modelsModalTitle" class="modal-title">账号模型列表</h2>
+          <h2 id="modelsModalTitle" class="modal-title">Account models</h2>
           <span id="modelsSiteBadge" class="badge badge-subtle"></span>
           <span id="modelsPrefixBadge" class="badge badge-subtle"></span>
         </div>
         <div class="modal-header-right">
           <button type="button" id="btnRefreshModels" class="btn btn-secondary btn-sm" onclick="refreshCurrentAccountModels()">
-            <span>刷新</span>
+            <span>Refresh</span>
           </button>
-          <button type="button" class="modal-close-btn" onclick="closeModelsModal()" aria-label="关闭">
+          <button type="button" class="modal-close-btn" onclick="closeModelsModal()" aria-label="Close">
             <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
               <line x1="18" y1="6" x2="6" y2="18"/>
               <line x1="6" y1="6" x2="18" y2="18"/>
@@ -3708,18 +3725,18 @@
         <div id="modelsBlockedNotice" class="models-blocked-notice" hidden></div>
         <div class="models-toolbar">
           <div class="models-toolbar-left">
-            <div id="modelTierSegmented" class="segmented" role="tablist" aria-label="模型计费筛选">
+            <div id="modelTierSegmented" class="segmented" role="tablist" aria-label="Filter models by cost">
               <span class="segment-indicator" aria-hidden="true"></span>
               <button type="button" class="segment active" data-model-tier="all" onclick="selectModelTier('all')" role="tab" aria-selected="true">
-                <span>全部</span>
+                <span>All</span>
                 <span id="cntModelsAll" class="segment-count">0</span>
               </button>
               <button type="button" class="segment" data-model-tier="free" onclick="selectModelTier('free')" role="tab" aria-selected="false">
-                <span>免费</span>
+                <span>Free</span>
                 <span id="cntModelsFree" class="segment-count">0</span>
               </button>
               <button type="button" class="segment" data-model-tier="paid" onclick="selectModelTier('paid')" role="tab" aria-selected="false">
-                <span>消耗积分</span>
+                <span>Paid</span>
                 <span id="cntModelsPaid" class="segment-count">0</span>
               </button>
             </div>
@@ -3729,18 +3746,18 @@
               <circle cx="11" cy="11" r="8"/>
               <line x1="21" y1="21" x2="16.65" y2="16.65"/>
             </svg>
-            <input type="text" id="modelsSearchInput" placeholder="搜索模型 ID 或名称..." oninput="renderModelsList()">
+            <input type="text" id="modelsSearchInput" placeholder="Search by model ID or name..." oninput="renderModelsList()">
           </div>
         </div>
         <div class="models-list-shell">
           <div id="modelsListBody" class="models-list">
-            <div class="models-loading-state">加载中...</div>
+            <div class="models-loading-state">Loading...</div>
           </div>
         </div>
       </div>
       <div class="modal-footer">
         <span id="modelsSourceInfo" style="font-family:var(--font-mono); font-size:11.5px;">--</span>
-        <span>点击模型行即可复制完整模型 ID</span>
+        <span>Click a row to copy the full model ID</span>
       </div>
     </div>
   </div>
@@ -3752,10 +3769,10 @@
     <div class="modal modal-transfer" role="dialog" aria-modal="true" aria-labelledby="transferModalTitle">
       <div class="modal-header">
         <div class="modal-header-left">
-          <h2 id="transferModalTitle" class="modal-title">导入账号预览</h2>
+          <h2 id="transferModalTitle" class="modal-title">Preview account import</h2>
           <span id="transferSourceBadge" class="badge badge-subtle"></span>
         </div>
-        <button type="button" class="modal-close-btn" onclick="closeTransferModal()" aria-label="关闭">
+        <button type="button" class="modal-close-btn" onclick="closeTransferModal()" aria-label="Close">
           <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
             <line x1="18" y1="6" x2="6" y2="18"/>
             <line x1="6" y1="6" x2="18" y2="18"/>
@@ -3764,28 +3781,28 @@
       </div>
       <div class="modal-body">
         <p class="modal-desc">
-          预览只显示脱敏账号信息，访问令牌不会出现在这里。勾选要导入的记录后确认。
+          Account details are masked. Access tokens are never shown here. Select the records to import, then confirm.
         </p>
         <div class="models-toolbar">
           <div class="models-toolbar-left">
-            <span class="badge badge-subtle">共 <span id="transferPreviewTotal">0</span> 条</span>
-            <span class="badge badge-success">可导入 <span id="transferPreviewImportable">0</span> 条</span>
+            <span class="badge badge-subtle">Total: <span id="transferPreviewTotal">0</span></span>
+            <span class="badge badge-success">Ready to import <span id="transferPreviewImportable">0</span></span>
           </div>
           <label class="badge badge-subtle" style="cursor:pointer; gap:6px; padding:4px 10px;">
             <input type="checkbox" id="transferSelectAll" class="wb-checkbox" onchange="toggleTransferSelectAll(this.checked)">
-            <span>全选可导入</span>
+            <span>Select all eligible records</span>
           </label>
         </div>
         <div id="transferPreviewList" class="transfer-preview-list">
-          <div class="models-loading-state">加载中...</div>
+          <div class="models-loading-state">Loading...</div>
         </div>
         <div id="transferModalError" class="modal-error" hidden></div>
       </div>
       <div class="modal-footer">
         <span id="transferPreviewSummary" style="font-family:var(--font-mono); font-size:12px;">--</span>
         <div class="modal-footer-actions">
-          <button type="button" class="btn btn-secondary" onclick="closeTransferModal()">取消</button>
-          <button type="button" id="btnTransferConfirm" class="btn btn-primary" onclick="confirmTransferImport()">确认导入</button>
+          <button type="button" class="btn btn-secondary" onclick="closeTransferModal()">Cancel</button>
+          <button type="button" id="btnTransferConfirm" class="btn btn-primary" onclick="confirmTransferImport()">Confirm import</button>
         </div>
       </div>
     </div>
@@ -3854,7 +3871,7 @@
     let dashboardLoading = false;
     let activeBatchOp = null;
     let activeTransferOp = null;
-    let lastToolbarCounts = { cnCount: 0, cnPending: 0, intlCount: 0, intlPending: 0 };
+    let lastToolbarCounts = { cnCount: 0, cnPending: 0, cnDone: 0, cnEnabled: 0, intlCount: 0, intlPending: 0, intlDone: 0, intlEnabled: 0, unreadable: 0 };
     const visibilityTimers = new Map();
     let usageRefreshTimer = null;
 
@@ -4061,13 +4078,13 @@
       if (selectAllBtn) {
         selectAllBtn.disabled = busy || !hasData || total === 0;
         const label = selectAllBtn.querySelector("span");
-        if (label) label.textContent = (total > 0 && selected === total) ? "取消全选" : "全选";
+        if (label) label.textContent = (total > 0 && selected === total) ? "Deselect all" : "Select all";
       }
       const exportBtn = el("btnTransferExport");
       if (exportBtn) {
         exportBtn.disabled = busy || !hasData || selected === 0;
         const label = exportBtn.querySelector("span");
-        if (label) label.textContent = selected > 0 ? `导出 (${selected})` : "导出";
+        if (label) label.textContent = selected > 0 ? `Export (${selected})` : "Export";
       }
       const importBtn = el("btnTransferImport");
       if (importBtn) importBtn.disabled = busy;
@@ -4079,7 +4096,7 @@
       const batchExport = el("btnBatchExport");
       setFloatingBarVisible(batchBar, currentTabId === "overview" && selected > 0);
       if (batchCount) {
-        batchCount.textContent = `已选 ${selected} / ${total}`;
+        batchCount.textContent = `Selected: ${selected} / ${total}`;
       }
       if (batchExport) {
         batchExport.disabled = busy || !hasData || selected === 0;
@@ -4112,6 +4129,12 @@
         lastToolbarCounts.intlCount, lastToolbarCounts.intlPending);
     }
 
+    function allCheckedInTitle(siteName, count, done, enabled) {
+      if (enabled === 0) return `No enabled ${siteName} accounts`;
+      if (lastToolbarCounts.unreadable > 0) return `All enabled ${siteName} accounts that could be read have checked in today`;
+      return done === count ? `All ${siteName} accounts have checked in today` : `All enabled ${siteName} accounts have checked in today`;
+    }
+
     function updateToolbarButtons(cnCount = 0, cnPending = 0, intlCount = 0, intlPending = 0) {
       const hasData = Boolean(dashboardData && Array.isArray(dashboardData.accounts));
       const busy = toolbarBusy();
@@ -4122,30 +4145,30 @@
       }
 
       const refreshing = activeBatchOp === "refresh" || dashboardLoading;
-      [[el("btnRefreshAll"), "刷新配额"], [el("btnRefreshStatus"), "刷新"]].forEach(([btn, idleLabel]) => {
+      [[el("btnRefreshAll"), "Refresh quotas"], [el("btnRefreshStatus"), "Refresh"]].forEach(([btn, idleLabel]) => {
         if (!btn) return;
         btn.disabled = busy || !getManagementKey();
-        setButtonContent(btn, refreshing, "刷新中...", idleLabel, ICONS.refresh);
+        setButtonContent(btn, refreshing, "Refreshing...", idleLabel, ICONS.refresh);
       });
 
       const checkinBatchBtn = el("btnCheckinAll");
       if (checkinBatchBtn) {
         const noCnWork = !hasData || cnCount === 0 || cnPending === 0;
         checkinBatchBtn.disabled = busy || noCnWork;
-        setButtonContent(checkinBatchBtn, activeBatchOp === "checkin:workbuddy", "签到中...", "国内签到", ICONS.spark, cnPending);
+        setButtonContent(checkinBatchBtn, activeBatchOp === "checkin:workbuddy", "Checking in...", "China check-in", ICONS.spark, cnPending);
         checkinBatchBtn.title = !hasData
-          ? "等待数据加载"
-          : (cnCount === 0 ? "暂无国内账号" : (cnPending === 0 ? "全部国内账号今日已签到" : "执行国内一键签到"));
+          ? "Waiting for data"
+          : (cnCount === 0 ? "No China accounts" : (cnPending === 0 ? allCheckedInTitle("China", cnCount, lastToolbarCounts.cnDone, lastToolbarCounts.cnEnabled) : "Check in all China accounts"));
       }
 
       const intlCheckinBatchBtn = el("btnIntlCheckinAll");
       if (intlCheckinBatchBtn) {
         const noIntlWork = !hasData || intlCount === 0 || intlPending === 0;
         intlCheckinBatchBtn.disabled = busy || noIntlWork;
-        setButtonContent(intlCheckinBatchBtn, activeBatchOp === "checkin:workbuddy-ai", "签到中...", "国际签到", ICONS.bolt, intlPending);
+        setButtonContent(intlCheckinBatchBtn, activeBatchOp === "checkin:workbuddy-ai", "Checking in...", "International check-in", ICONS.bolt, intlPending);
         intlCheckinBatchBtn.title = !hasData
-          ? "等待数据加载"
-          : (intlCount === 0 ? "暂无国际账号" : (intlPending === 0 ? "全部国际账号今日已签到" : "执行国际一键签到"));
+          ? "Waiting for data"
+          : (intlCount === 0 ? "No International accounts" : (intlPending === 0 ? allCheckedInTitle("International", intlCount, lastToolbarCounts.intlDone, lastToolbarCounts.intlEnabled) : "Check in all International accounts"));
       }
 
       document.querySelectorAll(".account-action-ready").forEach(button => {
@@ -4267,7 +4290,7 @@
       const lbl = el("themeLabel");
       const iconWrap = el("themeIconWrap");
       const cur = document.documentElement.getAttribute("data-theme") || "light";
-      if (lbl) lbl.textContent = cur === "dark" ? "暗色" : cur === "white" ? "纯白" : "暖白";
+      if (lbl) lbl.textContent = cur === "dark" ? "Dark" : cur === "white" ? "White" : "Warm";
       if (iconWrap) iconWrap.innerHTML = cur === "dark" ? ICONS.moon : cur === "white" ? ICONS.whiteSun : ICONS.sun;
     }
 
@@ -4466,7 +4489,7 @@
       const key = input ? input.value.trim() : "";
       const errNode = el("keyModalError");
       if (!key) {
-        errNode.textContent = "请输入 Management Key";
+        errNode.textContent = "Enter your Management Key";
         errNode.hidden = false;
         return;
       }
@@ -4479,13 +4502,13 @@
         saveManualKey(key, el("rememberKeyToggle").checked);
         const data = await loadDashboard(false);
         closeKeyModal();
-        showToast("管理密钥验证成功", "success");
+        showToast("Management Key verified", "success");
         if (data && data.accounts && data.accounts.some(a => !a.quota && !a.disabled)) {
           await loadDashboard(true).catch(() => {});
         }
       } catch (err) {
         clearSavedManualKey();
-        errNode.textContent = "验证失败：" + err.message;
+        errNode.textContent = "Verification failed: " + err.message;
         errNode.hidden = false;
       } finally {
         btn.disabled = false;
@@ -4540,7 +4563,7 @@
       if (!s) return "--";
       if (!accountMaskingEnabled) return s;
 
-      // Backend labels follow "<SiteName> · <DisplayName>" (e.g. "WorkBuddy国内 · 张三")
+      // Backend labels follow "<SiteName> · <DisplayName>" (e.g. "WorkBuddy AI · Alex")
       if (s.includes("·")) {
         const parts = s.split(/\s*·\s*/).filter(Boolean);
         if (parts.length > 1) {
@@ -4551,7 +4574,7 @@
         }
       }
 
-      // Readable credential file names like "WorkBuddy国内-张三-1a2b3c4d.json"
+      // Readable credential file names like "WorkBuddy-Alex-1a2b3c4d.json"
       const filePrefixMatch = /^(WorkBuddy(?:国内|国际)?)(?:[-\s]+)(.+?)(?:\.json)?$/i.exec(s);
       if (filePrefixMatch) {
         return filePrefixMatch[1] + " · " + maskSensitiveSegment(filePrefixMatch[2]);
@@ -4565,7 +4588,7 @@
       if (!btn) return;
       btn.setAttribute("aria-pressed", accountMaskingEnabled ? "true" : "false");
       btn.innerHTML = (accountMaskingEnabled ? ICONS.eyeOff : ICONS.eye) +
-        "<span>" + (accountMaskingEnabled ? "脱敏" : "明文") + "</span>";
+        "<span>" + (accountMaskingEnabled ? "Masked" : "Unmasked") + "</span>";
     }
 
     function toggleAccountMasking() {
@@ -4593,14 +4616,17 @@
       try { data = text ? JSON.parse(text) : null; } catch (_) {}
       if (resp.status === 401) {
         clearSavedManualKey();
-        const msg = (data && (data.message || data.error)) || "需要 CPA 管理密钥认证 (401)";
+        const msg = (data && (data.message || data.error)) || "Requires CPA Management Key authentication (401)";
         openKeyModal(msg);
         const err = new Error(msg);
         err.status = 401;
         throw err;
       }
       if (!resp.ok) {
-        const msg = (data && (data.message || data.error)) || ("HTTP " + resp.status);
+        // The plugin sends its own status too; it can differ from the HTTP one.
+        const reason = data && (data.message || data.error);
+        const code = "HTTP " + ((data && data.status) || resp.status);
+        const msg = reason ? `${reason} (${code})` : code;
         const err = new Error(msg);
         err.status = resp.status;
         throw err;
@@ -4707,21 +4733,25 @@
       const btn = el("btnRefreshUsage");
       if (btn && !silent) {
         btn.disabled = true;
-        setButtonContent(btn, true, "刷新中...", "刷新统计", ICONS.refresh);
+        setButtonContent(btn, true, "Refreshing...", "Refresh stats", ICONS.refresh);
       }
       try {
         const suffix = refresh ? "?refresh=1" : "";
         const data = await apiFetch(MGMT_BASE + "/usage" + suffix);
         lastUsageData = data;
         renderUsageStats(data);
-        if (refresh) showToast("用量统计已刷新", "success");
+        if (refresh) {
+          const failed = (data.accounts || []).filter(a => a.error).length;
+          if (failed > 0) showToast(`Usage stats refreshed, but the balance lookup failed for accounts: ${failed}`, "error");
+          else showToast("Usage stats refreshed", "success");
+        }
       } catch (err) {
         if (el("usageGeneratedAt")) {
-          el("usageGeneratedAt").textContent = "加载失败: " + (err && err.message ? err.message : String(err));
+          el("usageGeneratedAt").textContent = "Could not load data: " + (err && err.message ? err.message : String(err));
         }
       } finally {
         if (btn && !silent) {
-          setButtonContent(btn, false, "刷新中...", "刷新统计", ICONS.refresh);
+          setButtonContent(btn, false, "Refreshing...", "Refresh stats", ICONS.refresh);
           btn.disabled = false;
         }
       }
@@ -4733,9 +4763,9 @@
       try {
         await apiFetch(MGMT_BASE + "/usage/reset", { method: "POST", body: "{}" });
         await loadUsageStats(false);
-        showToast("已重置运行用量统计", "info");
+        showToast("All usage stats reset", "info");
       } catch (err) {
-        if (err.status !== 401) showToast("重置失败：" + err.message, "error");
+        if (err.status !== 401) showToast("Reset failed: " + err.message, "error");
       } finally {
         if (btn) btn.disabled = false;
       }
@@ -4743,7 +4773,7 @@
 
     function makeSiteBadge(site) {
       const isIntl = site === "workbuddy-ai";
-      return makeBadge(isIntl ? "国际" : "国内", isIntl ? "badge-intl" : "badge-cn");
+      return makeBadge(isIntl ? "International" : "China", isIntl ? "badge-intl" : "badge-cn");
     }
 
     function makeRateBadge(isFree, factor) {
@@ -4770,16 +4800,21 @@
       const remPct = tot > 0 ? Math.max(0, Math.min(100, (rem / tot) * 100)) : 0;
       const usedPct = tot > 0 ? Math.max(0, Math.min(100 - remPct, (used / tot) * 100)) : 0;
 
-      el("usageValCredits").textContent = formatCredits(rem);
-      el("usageCreditsPct").textContent = tot > 0 ? `${remPct.toFixed(0)}% 剩余` : "--%";
+      // An account without quota has an unknown balance, not a zero one.
+      const unknownCount = (data.accounts || []).filter(a => !a.quota).length;
+      const noBalances = unknownCount > 0 && unknownCount === data.accounts.length;
+
+      el("usageValCredits").textContent = noBalances ? "--" : formatCredits(rem);
+      el("usageCreditsPct").textContent = tot > 0 ? `${remPct.toFixed(0)}% remaining` : "--%";
       el("usageRatioRemain").style.width = remPct.toFixed(1) + "%";
       el("usageRatioUsed").style.width = usedPct.toFixed(1) + "%";
       el("usageValCreditsDesc").textContent =
-        "已用 " + formatCredits(used) + " / 总计 " + formatCredits(tot) +
-        " (" + Number(ov.usage_percent || 0).toFixed(1) + "%)";
+        (noBalances ? "Used -- / Total --" : "Used " + formatCredits(used) + " / Total " + formatCredits(tot) +
+        " (" + Number(ov.usage_percent || 0).toFixed(1) + "%)") +
+        (unknownCount > 0 ? " · Accounts with unknown balance: " + unknownCount : "");
 
-      el("usageValExpiring").textContent = formatCredits(ov.expiring_credits || 0);
-      el("usageValExpiringDesc").textContent = "活跃凭证 " + (ov.active_accounts || 0) + " / " + (ov.total_accounts || 0);
+      el("usageValExpiring").textContent = noBalances ? "--" : formatCredits(ov.expiring_credits || 0);
+      el("usageValExpiringDesc").textContent = "Active credentials " + (ov.active_accounts || 0) + " / " + (ov.total_accounts || 0);
 
       const totalReq = Number(ov.total_requests || 0);
       const okReq = Number(ov.success_requests || 0);
@@ -4788,13 +4823,16 @@
       el("usageRatioOk").style.width = okPct.toFixed(1) + "%";
       el("usageRatioFail").style.width = failPct.toFixed(1) + "%";
       el("usageValRequests").textContent = totalReq + (totalReq > 0 ? ` (${okPct.toFixed(1)}%)` : "");
-      el("usageValRequestsDesc").textContent = "活跃模型 " + (ov.active_models || 0) + " 个";
+      el("usageValRequestsDesc").textContent = "Active models " + (ov.active_models || 0);
 
       el("usageValTokens").textContent = formatTokens(ov.total_tokens || 0);
       el("usageValTokensDesc").textContent =
-        "输入 " + formatTokens(ov.total_input_tokens || 0) + " · 输出 " + formatTokens(ov.total_output_tokens || 0);
+        "Input " + formatTokens(ov.total_input_tokens || 0) + " · Output " + formatTokens(ov.total_output_tokens || 0);
       if (data.generated_at) {
-        el("usageGeneratedAt").textContent = "统计时间 · " + new Date(data.generated_at).toLocaleString("zh-CN", { hour12: false });
+        el("usageGeneratedAt").textContent = "Updated · " + new Date(data.generated_at).toLocaleString("en-US", { hourCycle: "h23" });
+      }
+      if (data.storage_error) {
+        el("usageGeneratedAt").textContent += " · Usage history is not being saved: " + data.storage_error;
       }
 
       // Models table
@@ -4802,16 +4840,16 @@
       const models = data.models || [];
       el("usageModelsCount").textContent = String(models.length);
       if (models.length === 0) {
-        modWrap.innerHTML = '<div class="usage-empty">暂无模型调用记录</div>';
+        modWrap.innerHTML = '<div class="usage-empty">No model requests yet</div>';
       } else {
         const maxTok = Math.max(1, ...models.map(m => Number(m.total_tokens || 0)));
         const tbl = document.createElement("table");
         tbl.className = "usage-table";
         tbl.innerHTML =
           "<thead><tr>" +
-          "<th class='col-left'>模型</th><th class='col-center'>站点</th><th class='col-center'>积分倍率</th>" +
-          "<th class='col-num'>请求数</th><th class='col-num'>成功 / 失败</th>" +
-          "<th class='col-num'>输入 Token</th><th class='col-num'>输出 Token</th><th class='col-center'>总 Token</th><th class='col-num'>最近使用</th>" +
+          "<th class='col-left'>Model</th><th class='col-center'>Site</th><th class='col-center'>Credit multiplier</th>" +
+          "<th class='col-num'>Requests</th><th class='col-num'>Succeeded / Failed</th>" +
+          "<th class='col-num'>Input tokens</th><th class='col-num'>Output tokens</th><th class='col-center'>Total tokens</th><th class='col-num'>Last used</th>" +
           "</tr></thead><tbody></tbody>";
         const tbody = tbl.querySelector("tbody");
         models.forEach(m => {
@@ -4863,7 +4901,7 @@
 
           const tdLast = document.createElement("td");
           tdLast.className = "col-num col-muted";
-          tdLast.textContent = m.last_used_at ? new Date(m.last_used_at).toLocaleTimeString("zh-CN", { hour12: false }) : "-";
+          tdLast.textContent = m.last_used_at ? new Date(m.last_used_at).toLocaleTimeString("en-US", { hourCycle: "h23" }) : "-";
           tr.appendChild(tdLast);
 
           tbody.appendChild(tr);
@@ -4877,15 +4915,15 @@
       const accounts = data.accounts || [];
       el("usageAccountsCount").textContent = String(accounts.length);
       if (accounts.length === 0) {
-        accWrap.innerHTML = '<div class="usage-empty">暂无账号数据</div>';
+        accWrap.innerHTML = '<div class="usage-empty">No account data</div>';
       } else {
         const tbl = document.createElement("table");
         tbl.className = "usage-table";
         tbl.innerHTML =
           "<thead><tr>" +
-          "<th class='col-left'>账号</th><th class='col-center'>站点</th><th class='col-center'>套餐</th>" +
-          "<th class='col-num'>已用积分</th><th class='col-num'>剩余积分</th><th class='col-num'>总积分</th>" +
-          "<th class='col-num'>即将过期</th><th class='col-num'>请求数</th><th class='col-num'>Token</th><th class='col-center'>资源包</th>" +
+          "<th class='col-left'>Account</th><th class='col-center'>Site</th><th class='col-center'>Plan</th>" +
+          "<th class='col-num'>Credits used</th><th class='col-num'>Credits remaining</th><th class='col-num'>Total credits</th>" +
+          "<th class='col-num'>Expiring soon</th><th class='col-num'>Requests</th><th class='col-num'>Tokens</th><th class='col-center'>Packages</th>" +
           "</tr></thead><tbody></tbody>";
         const tbody = tbl.querySelector("tbody");
         accounts.forEach(a => {
@@ -4896,6 +4934,7 @@
           const tdAcc = document.createElement("td");
           tdAcc.className = "col-left mono-cell";
           tdAcc.textContent = formatAccountName(a.label || a.auth_index);
+          if (a.error) tdAcc.title = a.error;
           tr.appendChild(tdAcc);
 
           const tdSite = document.createElement("td");
@@ -4905,16 +4944,13 @@
 
           const tdPlan = document.createElement("td");
           tdPlan.className = "col-center";
-          const planLabel = a.plan_name || (a.is_paid ? "Paid" : "Free");
+          const planLabel = a.plan_name || (a.is_paid ? "Paid" : a.quota ? "Free" : "--");
           const isPro = a.is_paid || /pro|plus|enterprise|vip/i.test(planLabel);
           tdPlan.appendChild(makeBadge(planLabel, isPro ? "badge-plan-pro" : "badge-plan-free"));
           tr.appendChild(tdPlan);
 
           [
-            formatCredits(q.used || 0),
-            formatCredits(q.remaining || 0),
-            formatCredits(q.total || 0),
-            formatCredits(q.expiring_amount || 0),
+            ...[q.used, q.remaining, q.total, q.expiring_amount].map(v => a.quota ? formatCredits(v || 0) : "--"),
             String(a.requests || 0),
             formatTokens(a.total_tokens || 0)
           ].forEach(txt => {
@@ -4926,7 +4962,7 @@
 
           const tdPkg = document.createElement("td");
           tdPkg.className = "col-center col-muted";
-          tdPkg.textContent = pkgCount > 0 ? pkgCount + " 个资源包" : "-";
+          tdPkg.textContent = pkgCount > 0 ? String(pkgCount) : "-";
           tr.appendChild(tdPkg);
 
           tbody.appendChild(tr);
@@ -4940,14 +4976,14 @@
       const events = data.recent_events || [];
       el("usageEventsCount").textContent = String(events.length);
       if (events.length === 0) {
-        evWrap.innerHTML = '<div class="usage-empty">暂无最近请求记录</div>';
+        evWrap.innerHTML = '<div class="usage-empty">No recent requests</div>';
       } else {
         const tbl = document.createElement("table");
         tbl.className = "usage-table";
         tbl.innerHTML =
           "<thead><tr>" +
-          "<th class='col-num'>时间</th><th class='col-left'>账号</th><th class='col-left'>模型</th><th class='col-center'>倍率</th>" +
-          "<th class='col-num'>Token</th><th class='col-num'>耗时</th><th class='col-center'>状态</th>" +
+          "<th class='col-num'>Time</th><th class='col-left'>Account</th><th class='col-left'>Model</th><th class='col-center'>Multiplier</th>" +
+          "<th class='col-num'>Tokens</th><th class='col-num'>Duration</th><th class='col-center'>Status</th>" +
           "</tr></thead><tbody></tbody>";
         const tbody = tbl.querySelector("tbody");
         events.slice(0, 30).forEach(ev => {
@@ -4956,7 +4992,7 @@
 
           const tdTime = document.createElement("td");
           tdTime.className = "col-num col-muted";
-          tdTime.textContent = ev.timestamp ? new Date(ev.timestamp).toLocaleTimeString("zh-CN", { hour12: false }) : "-";
+          tdTime.textContent = ev.timestamp ? new Date(ev.timestamp).toLocaleTimeString("en-US", { hourCycle: "h23" }) : "-";
           tr.appendChild(tdTime);
 
           const tdAcc = document.createElement("td");
@@ -4987,7 +5023,7 @@
           const tdStatus = document.createElement("td");
           tdStatus.className = "col-center";
           const ok = ev.status === "success";
-          tdStatus.appendChild(makeBadge(ok ? "成功" : "失败", ok ? "badge-success" : "badge-danger", true));
+          tdStatus.appendChild(makeBadge(ok ? "Succeeded" : "Failed", ok ? "badge-success" : "badge-danger", true));
           tr.appendChild(tdStatus);
 
           tbody.appendChild(tr);
@@ -5008,23 +5044,23 @@
       if (!iso) return "--";
       const d = new Date(iso);
       if (Number.isNaN(d.getTime())) return iso;
-      return d.toLocaleString("zh-CN", { hour12: false, month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit" });
+      return d.toLocaleString("en-US", { hourCycle: "h23", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit" });
     }
 
     function formatRemaining(iso) {
       if (!iso) return "";
       const ms = new Date(iso).getTime() - Date.now();
-      if (!Number.isFinite(ms) || ms <= 0) return "即将恢复";
+      if (!Number.isFinite(ms) || ms <= 0) return "Available soon";
       const mins = Math.ceil(ms / 60000);
       const h = Math.floor(mins / 60);
       const m = mins % 60;
       if (h >= 24) {
         const d = Math.floor(h / 24);
         const remH = h % 24;
-        return `剩 ${d}天${remH ? remH + "小时" : ""}`;
+        return `${d}d${remH ? " " + remH + "h" : ""}`;
       }
-      if (h > 0) return `剩 ${h}小时${m}分`;
-      return `剩 ${m}分钟`;
+      if (h > 0) return `${h}h ${m}m`;
+      return `${m}m`;
     }
 
     function hasModelCooldowns(acc) {
@@ -5049,12 +5085,12 @@
       for (const c of acc.model_cooldowns) {
         const line = document.createElement("div");
         const label = document.createElement("span");
-        label.textContent = "冷却中";
+        label.textContent = "Cooling down";
         label.style.fontWeight = "600";
         line.appendChild(label);
         const detail = document.createElement("span");
         const reason = c.reason ? (" · " + c.reason) : "";
-        detail.textContent = " " + (c.model || "--") + reason + " · 恢复于 " + formatTime(c.reset_at) + "（" + formatRemaining(c.reset_at) + "）";
+        detail.textContent = " " + (c.model || "--") + reason + " · Available at " + formatTime(c.reset_at) + " (" + formatRemaining(c.reset_at) + ")";
         line.appendChild(detail);
         strip.appendChild(line);
       }
@@ -5074,16 +5110,33 @@
       return span;
     }
 
+    // Numbers WorkBuddy days, which start at 00:00 UTC+8.
+    function workBuddyDay(ms) {
+      return Math.floor((ms + 8 * 3600000) / 86400000);
+    }
+
+    // A check-in result only counts on the WorkBuddy day it was obtained, even
+    // if this page stays open past midnight.
+    function todaysDailyStatus(acc) {
+      const d = acc && acc.daily_status;
+      return d && workBuddyDay(new Date(d.performed_at).getTime()) === workBuddyDay(Date.now()) ? d : null;
+    }
+
     function renderDailyBadge(acc) {
-      const d = acc.daily_status;
-      if (!d) return makeBadge("未检测", "badge-subtle");
+      const d = todaysDailyStatus(acc);
+      if (!d && acc.daily_error) {
+        const badge = makeBadge("Check-in status unavailable", "badge-warning", true);
+        badge.title = acc.daily_error;
+        return badge;
+      }
+      if (!d) return makeBadge("Not checked", "badge-subtle");
       switch (d.outcome) {
-        case "claimed": return makeBadge(d.credit > 0 ? "已签到 +" + formatCredits(d.credit) : "今日已签", "badge-success", true);
-        case "done": return makeBadge("今日已签", "badge-success", true);
-        case "pending": return makeBadge("待签到", "badge-warning", true);
-        case "inactive": return makeBadge("活动未开启", "badge-subtle");
-        case "ineligible": return makeBadge("不可用", "badge-warning");
-        case "failed": return makeBadge("失败", "badge-danger", true);
+        case "claimed": return makeBadge(d.credit > 0 ? "Checked in +" + formatCredits(d.credit) : "Checked in today", "badge-success", true);
+        case "done": return makeBadge("Checked in today", "badge-success", true);
+        case "pending": return makeBadge("Pending", "badge-warning", true);
+        case "inactive": return makeBadge("Inactive", "badge-subtle");
+        case "ineligible": return makeBadge("Ineligible", "badge-warning");
+        case "failed": return makeBadge("Failed", "badge-danger", true);
         default: return makeBadge(d.outcome || "--", "badge-subtle");
       }
     }
@@ -5106,51 +5159,51 @@
         host.appendChild(span);
       };
 
-      addPart(`共 ${allCount} 个凭证`, "");
-      addPart(`活跃 ${activeCount}`, activeCount > 0 ? "meta-ok" : "meta-muted");
-      addPart(`国内 ${cnCount} / 国际 ${intlCount}`, "meta-muted");
+      addPart(`Credentials: ${allCount}`, "");
+      addPart(`Active ${activeCount}`, activeCount > 0 ? "meta-ok" : "meta-muted");
+      addPart(`China ${cnCount} / International ${intlCount}`, "meta-muted");
       if (scheduler) {
         addPart(
-          scheduler.enabled ? "自动调度运行中" : "自动调度已暂停",
+          scheduler.enabled ? "Auto schedule on" : "Auto schedule paused",
           scheduler.enabled ? "meta-ok" : "meta-warn"
         );
       }
     }
 
     function evaluateCredentialHealth(acc) {
-      if (!acc) return { cls: "pulse-disabled", label: "未知" };
-      if (acc.disabled) return { cls: "pulse-disabled", label: "已禁用" };
+      if (!acc) return { cls: "pulse-disabled", label: "Unknown" };
+      if (acc.disabled) return { cls: "pulse-disabled", label: "Disabled" };
       const statusText = String(acc.status || "").trim().toLowerCase();
       if (acc.unavailable || /^(error|invalid|revoked|banned|failed|unavailable)$/.test(statusText)) {
         if (isModelCooldownOnly(acc)) {
-          return { cls: "pulse-warning", label: "模型冷却" };
+          return { cls: "pulse-warning", label: "Model cooldown" };
         }
-        return { cls: "pulse-problem", label: "不可用" };
+        return { cls: "pulse-problem", label: "Unavailable" };
       }
       if (acc.error) {
-        return { cls: "pulse-problem", label: "异常" };
+        return { cls: "pulse-problem", label: "Error" };
       }
       const q = acc.quota;
       const hasQuota = Boolean(q && Number(q.total || 0) > 0);
       const pct = hasQuota ? Math.max(0, Math.min(100, (Number(q.remaining || 0) / Number(q.total)) * 100)) : null;
       if (hasQuota && Number(q.remaining || 0) <= 0) {
-        return { cls: "pulse-problem", label: "额度耗尽 (0%)" };
+        return { cls: "pulse-problem", label: "Quota exhausted (0%)" };
       }
       if (hasQuota && pct <= 10) {
-        return { cls: "pulse-problem", label: `额度极低 (${pct.toFixed(0)}%)` };
+        return { cls: "pulse-problem", label: `Critically low quota (${pct.toFixed(0)}%)` };
       }
       if (acc.token_expired) {
-        return { cls: "pulse-warning", label: "Token 过期" };
+        return { cls: "pulse-warning", label: "Token expired" };
       }
       if (/^(cooling|cooldown|rate_limited|warning|expired)$/.test(statusText)) {
-        return { cls: "pulse-warning", label: "受限/警告" };
+        return { cls: "pulse-warning", label: "Restricted/Warning" };
       }
       if (hasQuota && pct <= 30) {
-        return { cls: "pulse-warning", label: `额度偏低 (${pct.toFixed(0)}%)` };
+        return { cls: "pulse-warning", label: `Low quota (${pct.toFixed(0)}%)` };
       }
       return {
         cls: "pulse-live",
-        label: hasQuota ? `正常 (剩余 ${pct.toFixed(0)}%)` : "正常"
+        label: hasQuota ? `Healthy (${pct.toFixed(0)}% remaining)` : "Healthy"
       };
     }
 
@@ -5179,32 +5232,30 @@
     // ---- Config form state & 24h Window Ruler ----
     let savedConfigSnapshot = null;
 
-    function updateScheduleRuler(h, min) {
+    // Mirrors the server: the base time ±3 hours, kept 5 minutes away from the
+    // WorkBuddy day change at 00:00 UTC+8. Returns server-local minutes of the day.
+    function checkinWindow(baseMinutes) {
+      const wrap = m => ((m % 1440) + 1440) % 1440;
+      const offset = dashboardData && dashboardData.scheduler && dashboardData.scheduler.utc_offset_minutes;
+      if (!Number.isFinite(offset)) return { start: wrap(baseMinutes - 180), end: wrap(baseMinutes + 180) };
+      const shift = 480 - offset;
+      const base = wrap(baseMinutes + shift);
+      return { start: wrap(Math.max(base - 180, 5) - shift), end: wrap(Math.min(base + 180, 1435) - shift) };
+    }
+
+    function updateScheduleRuler(baseMinutes, range) {
       const band1 = el("rulerBandPrimary");
       const band2 = el("rulerBandWrap");
       const anchor = el("rulerAnchor");
       if (!band1 || !band2 || !anchor) return;
-      const center = h + min / 60;
-      const start = center - 3;
-      const end = center + 3;
-      anchor.style.left = ((center / 24) * 100).toFixed(2) + "%";
-      if (start >= 0 && end <= 24) {
-        band1.style.left = ((start / 24) * 100).toFixed(2) + "%";
-        band1.style.width = ((6 / 24) * 100).toFixed(2) + "%";
-        band2.hidden = true;
-      } else if (start < 0) {
-        band1.style.left = "0%";
-        band1.style.width = ((end / 24) * 100).toFixed(2) + "%";
-        band2.hidden = false;
-        band2.style.left = (((24 + start) / 24) * 100).toFixed(2) + "%";
-        band2.style.width = (((-start) / 24) * 100).toFixed(2) + "%";
-      } else {
-        band1.style.left = ((start / 24) * 100).toFixed(2) + "%";
-        band1.style.width = (((24 - start) / 24) * 100).toFixed(2) + "%";
-        band2.hidden = false;
-        band2.style.left = "0%";
-        band2.style.width = (((end - 24) / 24) * 100).toFixed(2) + "%";
-      }
+      const pct = minutes => ((minutes / 1440) * 100).toFixed(2) + "%";
+      const wraps = range.end < range.start;
+      anchor.style.left = pct(baseMinutes);
+      band1.style.left = pct(range.start);
+      band1.style.width = pct((wraps ? 1440 : range.end) - range.start);
+      band2.hidden = !wraps;
+      band2.style.left = "0%";
+      band2.style.width = pct(range.end);
     }
 
     let fieldTooltipEl = null;
@@ -5313,23 +5364,29 @@
       const input = el("cfgAnchorTime");
       const m = /^(\d{1,2}):(\d{2})$/.exec((hhmm || "").trim());
       if (!m) {
-        preview.textContent = "请输入有效 24 小时制 HH:MM（如 09:00）";
+        preview.textContent = "Enter a valid 24-hour time in HH:MM (e.g. 09:00)";
         if (input) input.setAttribute("aria-invalid", "true");
         return false;
       }
       const h = Number(m[1]), min = Number(m[2]);
       if (h < 0 || h > 23 || min < 0 || min > 59) {
-        preview.textContent = "时间范围须在 00:00 ~ 23:59";
+        preview.textContent = "Time must be between 00:00 and 23:59";
         if (input) input.setAttribute("aria-invalid", "true");
         return false;
       }
       if (input) input.removeAttribute("aria-invalid");
-      const pad = x => String(x).padStart(2, "0");
-      const startH = (h + 24 - 3) % 24;
-      const endH = (h + 3) % 24;
-      preview.textContent = `浮动触发窗口：${pad(startH)}:${pad(min)} ~ ${pad(endH)}:${pad(min)}`;
-      updateScheduleRuler(h, min);
+      const clock = m => String(Math.floor(m / 60)).padStart(2, "0") + ":" + String(m % 60).padStart(2, "0");
+      const range = checkinWindow(h * 60 + min);
+      preview.textContent = `Check-in window: ${clock(range.start)} ~ ${clock(range.end)}`;
+      updateScheduleRuler(h * 60 + min, range);
       return true;
+    }
+
+    // An empty numeric field is not zero: keep it distinct from a saved 0 so a
+    // re-render does not overwrite what the user is typing.
+    function readConfigNumber(id) {
+      const raw = el(id).value.trim();
+      return raw === "" ? NaN : Number(raw);
     }
 
     function readConfigFormState() {
@@ -5341,8 +5398,8 @@
         exclude_auto_models: el("cfgExcludeAutoModels").checked,
         auto_checkin_enabled: el("cfgAutoEnabled").checked,
         auto_checkin_time: el("cfgAnchorTime").value.trim(),
-        min_credit_threshold: Number(el("cfgMinCreditThreshold").value.trim()),
-        quota_guard_ttl_seconds: Number(el("cfgQuotaGuardTTL").value.trim())
+        min_credit_threshold: readConfigNumber("cfgMinCreditThreshold"),
+        quota_guard_ttl_seconds: readConfigNumber("cfgQuotaGuardTTL")
       };
     }
 
@@ -5366,11 +5423,11 @@
       const preview = el("creditGuardPreview");
       if (preview) {
         if (!validThreshold) {
-          preview.textContent = "请输入大于等于 0 的数值";
+          preview.textContent = "Enter a number greater than or equal to 0";
         } else if (threshold === 0) {
-          preview.textContent = "0 表示关闭额度保护";
+          preview.textContent = "0 disables quota protection";
         } else {
-          preview.textContent = `低于 ${threshold} credits 的账号将跳过需消耗积分的模型请求`;
+          preview.textContent = `Accounts with fewer than ${threshold} ${threshold === 1 ? "credit" : "credits"} will skip paid model requests`;
         }
       }
       return { validThreshold, validTTL, valid: validThreshold && validTTL };
@@ -5403,24 +5460,31 @@
       const statusEl = el("configSaveStatus");
       if (statusEl) {
         if (!validTime) {
-          statusEl.textContent = "时间格式无效";
+          statusEl.textContent = "Invalid time format";
           statusEl.className = "floating-bar-status is-error";
         } else if (!guard.valid) {
-          statusEl.textContent = "额度保护配置无效";
+          statusEl.textContent = "Invalid quota protection settings";
           statusEl.className = "floating-bar-status is-error";
         } else if (dirty) {
-          statusEl.textContent = "有未保存更改";
+          statusEl.textContent = "Unsaved changes";
           statusEl.className = "floating-bar-status is-warning";
         } else {
-          statusEl.textContent = "配置已同步";
+          statusEl.textContent = "Settings synced";
           statusEl.className = "floating-bar-status";
         }
       }
       syncFieldHintTooltips();
     }
 
-    function applyConfigToForm(cfg, scheduler) {
+    // Fields the user has edited but not saved keep their value unless
+    // discardEdits is set.
+    function applyConfigToForm(cfg, scheduler, discardEdits) {
       if (!cfg) return;
+      const previous = discardEdits ? null : savedConfigSnapshot;
+      const form = previous ? readConfigFormState() : null;
+      const apply = (key, id, prop) => {
+        if (!previous || form[key] === previous[key]) el(id)[prop] = savedConfigSnapshot[key];
+      };
       savedConfigSnapshot = {
         cn_model_prefix: !!cfg.cn_model_prefix,
         intl_model_prefix: !!cfg.intl_model_prefix,
@@ -5432,40 +5496,40 @@
         min_credit_threshold: Number.isFinite(Number(cfg.min_credit_threshold)) ? Number(cfg.min_credit_threshold) : 0,
         quota_guard_ttl_seconds: Number.isFinite(Number(cfg.quota_guard_ttl_seconds)) && Number(cfg.quota_guard_ttl_seconds) > 0 ? Number(cfg.quota_guard_ttl_seconds) : 300
       };
-      el("cfgCnPrefix").checked = savedConfigSnapshot.cn_model_prefix;
-      el("cfgIntlPrefix").checked = savedConfigSnapshot.intl_model_prefix;
-      el("cfgSmartAggregation").checked = savedConfigSnapshot.smart_model_aggregation;
-      el("cfgBlockPaidAfterFree").checked = savedConfigSnapshot.block_paid_after_free;
-      el("cfgExcludeAutoModels").checked = savedConfigSnapshot.exclude_auto_models;
-      el("cfgAutoEnabled").checked = savedConfigSnapshot.auto_checkin_enabled;
-      el("cfgAnchorTime").value = savedConfigSnapshot.auto_checkin_time;
-      el("cfgMinCreditThreshold").value = savedConfigSnapshot.min_credit_threshold;
-      el("cfgQuotaGuardTTL").value = savedConfigSnapshot.quota_guard_ttl_seconds;
+      apply("cn_model_prefix", "cfgCnPrefix", "checked");
+      apply("intl_model_prefix", "cfgIntlPrefix", "checked");
+      apply("smart_model_aggregation", "cfgSmartAggregation", "checked");
+      apply("block_paid_after_free", "cfgBlockPaidAfterFree", "checked");
+      apply("exclude_auto_models", "cfgExcludeAutoModels", "checked");
+      apply("auto_checkin_enabled", "cfgAutoEnabled", "checked");
+      apply("auto_checkin_time", "cfgAnchorTime", "value");
+      apply("min_credit_threshold", "cfgMinCreditThreshold", "value");
+      apply("quota_guard_ttl_seconds", "cfgQuotaGuardTTL", "value");
       el("prefixWarningBanner").hidden = savedConfigSnapshot.cn_model_prefix || savedConfigSnapshot.intl_model_prefix;
       onConfigFormInput();
 
       const badge = el("scheduleStatusBadge");
       const badgeTxt = el("scheduleStatusText");
       if (scheduler) {
-        const nextText = scheduler.enabled ? (scheduler.next_run_at ? formatTime(scheduler.next_run_at) : "计算中") : "已关闭";
-        const lastText = scheduler.last_run_at ? `${formatTime(scheduler.last_run_at)} · ${scheduler.last_run_summary || ""}` : "尚无执行记录";
+        const nextText = scheduler.enabled ? (scheduler.next_run_at ? formatTime(scheduler.next_run_at) : "Calculating") : "Off";
+        const lastText = scheduler.last_run_at ? `${formatTime(scheduler.last_run_at)} · ${scheduler.last_run_summary || ""}` : "No runs yet";
         el("valNextRun").textContent = nextText;
         const hintEl = el("valScheduleHint");
         if (hintEl) {
           hintEl.textContent = scheduler.enabled
-            ? `基准 ${savedConfigSnapshot.auto_checkin_time} · 点击配置 →`
-            : "已暂停自动执行 · 点击开启 →";
+            ? `Base time ${savedConfigSnapshot.auto_checkin_time} · Configure →`
+            : "Auto schedule paused · Enable →";
         }
         el("valLastRun").textContent = lastText;
-        el("cfgSchedulerDetail").textContent = `下次调度（窗口开启或下个账号）：${nextText} · 最近执行：${lastText}`;
+        el("cfgSchedulerDetail").textContent = `Next run (window opens or next account): ${nextText} · Last run: ${lastText}`;
         badge.className = "schedule-pill " + (scheduler.enabled ? "active" : "paused");
-        badgeTxt.textContent = scheduler.enabled ? `自动调度 ${savedConfigSnapshot.auto_checkin_time}` : "调度已暂停";
+        badgeTxt.textContent = scheduler.enabled ? `Auto schedule ${savedConfigSnapshot.auto_checkin_time}` : "Schedule paused";
       }
       syncFieldHintTooltips();
     }
 
     function resetConfigForm() {
-      if (savedConfigSnapshot) applyConfigToForm(savedConfigSnapshot, dashboardData && dashboardData.scheduler);
+      if (savedConfigSnapshot) applyConfigToForm(savedConfigSnapshot, dashboardData && dashboardData.scheduler, true);
     }
 
     async function saveConfig() {
@@ -5474,7 +5538,7 @@
       const statusEl = el("configSaveStatus");
       btn.disabled = true;
       if (statusEl) {
-        statusEl.textContent = "保存中...";
+        statusEl.textContent = "Saving...";
         statusEl.className = "floating-bar-status";
       }
       try {
@@ -5487,19 +5551,27 @@
         } catch (patchErr) {
           if (patchErr.status !== 404 && patchErr.status !== 405) throw patchErr;
         }
-        await apiFetch(MGMT_BASE + "/settings", {
+        const saved = await apiFetch(MGMT_BASE + "/settings", {
           method: "PUT",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify(payload)
         });
-        await loadDashboard(false);
-        showToast("配置已保存并同步生效", "success");
+        // Only fields changed since the request was sent still count as edits.
+        savedConfigSnapshot = payload;
+        applyConfigToForm(saved.config || payload, saved.scheduler);
+        showToast("Settings saved and applied", "success");
+        try {
+          await loadDashboard(false);
+        } catch (err) {
+          if (err.status !== 401) showToast("Settings were saved, but the panel could not reload: " + err.message, "info");
+        }
+        if (configFormDirty()) return;
         if (statusEl) {
-          statusEl.textContent = "已保存生效";
+          statusEl.textContent = "Saved and applied";
           statusEl.className = "floating-bar-status is-ok";
         }
       } catch (err) {
-        if (err.status !== 401) showToast("保存失败：" + err.message, "error");
+        if (err.status !== 401) showToast("Save failed: " + err.message, "error");
         onConfigFormInput();
       }
     }
@@ -5512,8 +5584,8 @@
       const mBtn = document.createElement("button");
       mBtn.type = "button";
       mBtn.className = "btn btn-secondary btn-card-action";
-      mBtn.textContent = "模型";
-      mBtn.title = "查看该账号的模型列表与消耗倍率";
+      mBtn.textContent = "Models";
+      mBtn.title = "View models and credit multipliers for this account";
       mBtn.onclick = (e) => {
         e.stopPropagation();
         openModelsModal(acc);
@@ -5524,7 +5596,7 @@
       qBtn.type = "button";
       const qBusy = busyKeys.has("q:" + acc.auth_index);
       qBtn.className = "btn btn-secondary btn-card-action" + (qBusy ? "" : " account-action-ready");
-      setButtonContent(qBtn, qBusy, "刷新中", "刷新");
+      setButtonContent(qBtn, qBusy, "Refreshing", "Refresh");
       qBtn.disabled = qBusy || accountActionsLocked();
       qBtn.onclick = (e) => {
         e.stopPropagation();
@@ -5539,14 +5611,14 @@
       if (dBusy) {
         setButtonContent(dBtn, true, "...", "...");
       } else if (completedToday) {
-        dBtn.textContent = "已签到";
+        dBtn.textContent = "Checked in";
       } else {
-        dBtn.textContent = "签到";
+        dBtn.textContent = "Check in";
       }
       const dailyUnavailable = acc.disabled || completedToday || dBusy;
       if (!dailyUnavailable) dBtn.className += " account-action-ready";
       dBtn.disabled = dailyUnavailable || accountActionsLocked();
-      if (completedToday) dBtn.title = "今日已完成，无需重复操作";
+      if (completedToday) dBtn.title = "Already checked in today";
       dBtn.onclick = (e) => {
         e.stopPropagation();
         runSingleDaily(acc);
@@ -5556,29 +5628,29 @@
     }
 
     function buildAccountStatusBadge(acc) {
-      if (acc.disabled) return makeBadge("已禁用", "badge-subtle", true);
+      if (acc.disabled) return makeBadge("Disabled", "badge-subtle", true);
       if (acc.unavailable) {
-        if (isModelCooldownOnly(acc)) return makeBadge("模型冷却中", "badge-warning", true);
-        const badge = makeBadge("暂时异常", "badge-warning", true);
-        badge.title = "凭证临时异常，通常下次请求会自动恢复；如持续出现请检查登录状态";
+        if (isModelCooldownOnly(acc)) return makeBadge("Model cooldown", "badge-warning", true);
+        const badge = makeBadge("Temporary issue", "badge-warning", true);
+        badge.title = "This credential usually recovers on the next request. If the problem persists, check your sign-in status.";
         return badge;
       }
       if (acc.error && !acc.quota) {
-        const badge = makeBadge("探测异常", "badge-warning", true);
+        const badge = makeBadge("Status check failed", "badge-warning", true);
         badge.title = acc.error;
         return badge;
       }
-      if (acc.token_expired) return makeBadge("Token 过期", "badge-warning", true);
+      if (acc.token_expired) return makeBadge("Token expired", "badge-warning", true);
       if (acc.quota && Number(acc.quota.total || 0) > 0 && Number(acc.quota.remaining || 0) <= 0) {
-        return makeBadge("额度耗尽", "badge-danger", true);
+        return makeBadge("Quota exhausted", "badge-danger", true);
       }
-      return makeBadge("正常", "badge-success", true);
+      return makeBadge("Healthy", "badge-success", true);
     }
 
     function buildSelectCheckbox(acc, checkedAuthIndexes) {
       const selectHit = document.createElement("label");
       selectHit.className = "transfer-select-hit";
-      selectHit.title = "选择此账号用于导出";
+      selectHit.title = "Select this account for export";
       selectHit.onclick = (e) => e.stopPropagation();
       const selectBox = document.createElement("input");
       selectBox.type = "checkbox";
@@ -5595,7 +5667,7 @@
       const card = document.createElement("div");
       card.className = "cred-card" + (acc.disabled ? " cred-card-disabled" : "");
       card.dataset.authIndex = acc.auth_index || acc.id || "";
-      card.title = "点击查看该账号的模型列表与消耗倍率";
+      card.title = "View models and credit multipliers for this account";
       card.onclick = (e) => {
         if (e.target && e.target.closest("button, label.transfer-select-hit, input")) return;
         openModelsModal(acc);
@@ -5619,8 +5691,8 @@
       metaLine.className = "cred-meta-line";
       const scopeTxt = document.createElement("span");
       scopeTxt.textContent = acc.scope === "enterprise"
-        ? ("企业" + (acc.enterprise_id ? " · " + formatEnterpriseId(acc.enterprise_id) : ""))
-        : "个人";
+        ? ("Enterprise" + (acc.enterprise_id ? " · " + formatEnterpriseId(acc.enterprise_id) : ""))
+        : "Personal";
       metaLine.appendChild(scopeTxt);
       if (acc.quota && acc.quota.plan_name) {
         const isPro = /pro|plus|enterprise|vip/i.test(acc.quota.plan_name);
@@ -5669,10 +5741,10 @@
         };
 
         if (acc.quota.plan_total > 0 || acc.quota.extra_total <= 0) {
-          appendQuotaMeter("标准额度", acc.quota.plan_remain, acc.quota.plan_total);
+          appendQuotaMeter("Standard quota", acc.quota.plan_remain, acc.quota.plan_total);
         }
         if (acc.quota.extra_total > 0) {
-          appendQuotaMeter("额外额度", acc.quota.extra_remain, acc.quota.extra_total);
+          appendQuotaMeter("Extra quota", acc.quota.extra_remain, acc.quota.extra_total);
         }
 
         const subRow = document.createElement("div");
@@ -5680,11 +5752,11 @@
         const leftMeta = document.createElement("span");
         if (acc.quota.expiring_amount > 0 && acc.quota.expiring_at) {
           leftMeta.className = "meter-sub-soon";
-          leftMeta.textContent = `近期到期 ${formatCredits(acc.quota.expiring_amount)} (${formatTime(acc.quota.expiring_at)})`;
+          leftMeta.textContent = `Expiring soon ${formatCredits(acc.quota.expiring_amount)} (${formatTime(acc.quota.expiring_at)})`;
         } else if (acc.quota.resets_at) {
-          leftMeta.textContent = "重置 " + formatTime(acc.quota.resets_at);
+          leftMeta.textContent = "Resets " + formatTime(acc.quota.resets_at);
         } else {
-          leftMeta.textContent = "更新 " + formatTime(acc.quota.fetched_at);
+          leftMeta.textContent = "Updated " + formatTime(acc.quota.fetched_at);
         }
         const rightMeta = document.createElement("span");
         rightMeta.textContent = acc.expires_at ? ("Access " + formatTime(acc.expires_at)) : (acc.status_message || "");
@@ -5698,7 +5770,7 @@
       } else {
         const idleEl = document.createElement("div");
         idleEl.className = "quota-idle-strip";
-        idleEl.textContent = "暂未获取配额，点击刷新探测";
+        idleEl.textContent = "Quota not loaded. Click Refresh to check.";
         body.appendChild(idleEl);
       }
       card.appendChild(body);
@@ -5716,11 +5788,13 @@
       const reason = document.createElement("div");
       reason.className = "cred-reason";
       reason.appendChild(renderDailyBadge(acc));
-      if (acc.daily_status && acc.daily_status.message) {
+      const daily = todaysDailyStatus(acc);
+      const dailyMessage = daily ? daily.message : acc.daily_error;
+      if (dailyMessage) {
         const msgSpan = document.createElement("span");
         msgSpan.className = "cred-reason-msg";
-        msgSpan.textContent = acc.daily_status.message;
-        msgSpan.title = acc.daily_status.message;
+        msgSpan.textContent = dailyMessage;
+        msgSpan.title = dailyMessage;
         reason.appendChild(msgSpan);
       }
       footer.append(reason, buildAccountActionButtons(acc, completedToday));
@@ -5733,7 +5807,7 @@
       const row = document.createElement("div");
       row.className = "cred-list-row" + (acc.disabled ? " cred-card-disabled" : "");
       row.dataset.authIndex = acc.auth_index || acc.id || "";
-      row.title = "点击查看该账号的模型列表与消耗倍率";
+      row.title = "View models and credit multipliers for this account";
       row.onclick = (e) => {
         if (e.target && e.target.closest("button, label.transfer-select-hit, input")) return;
         openModelsModal(acc);
@@ -5754,8 +5828,8 @@
       metaLine.className = "cred-meta-line";
       const scopeSpan = document.createElement("span");
       scopeSpan.textContent = acc.scope === "enterprise"
-        ? ("企业" + (acc.enterprise_id ? " · " + formatEnterpriseId(acc.enterprise_id) : ""))
-        : "个人";
+        ? ("Enterprise" + (acc.enterprise_id ? " · " + formatEnterpriseId(acc.enterprise_id) : ""))
+        : "Personal";
       metaLine.appendChild(scopeSpan);
       if (acc.quota && acc.quota.plan_name) {
         const isPro = /pro|plus|enterprise|vip/i.test(acc.quota.plan_name);
@@ -5795,7 +5869,7 @@
         const txt = document.createElement("span");
         txt.className = "meter-sub-row";
         txt.style.color = acc.error ? "var(--viz-failure)" : "var(--text-tertiary)";
-        txt.textContent = acc.error || "暂未获取配额";
+        txt.textContent = acc.error || "Quota not loaded";
         meter.appendChild(txt);
       }
       row.appendChild(meter);
@@ -5823,7 +5897,7 @@
         const hay = [
           a.label, a.name, a.id, a.uid, a.enterprise_id,
           a.quota && a.quota.plan_name,
-          a.site === "workbuddy" ? "国内 cn" : "国际 global ai"
+          a.site === "workbuddy" ? "国内 cn china" : "国际 global ai international"
         ].filter(Boolean).join(" ").toLowerCase();
         return hay.includes(accountSearchQuery);
       });
@@ -5841,8 +5915,8 @@
         iconBox.innerHTML = ICONS.inbox;
         const msg = document.createElement("div");
         msg.textContent = all.length === 0
-          ? "暂无 WorkBuddy 凭证，请先在 CPA 认证管理中完成浏览器登录。"
-          : (accountSearchQuery ? "没有匹配当前搜索条件的凭证。" : "当前站点筛选下无凭证。");
+          ? "No WorkBuddy credentials. Sign in through your browser from CPA authentication management first."
+          : (accountSearchQuery ? "No credentials match your search." : "No credentials for this site.");
         empty.append(iconBox, msg);
         container.appendChild(empty);
         updateTransferControls();
@@ -5873,21 +5947,28 @@
       const all = dashboardData.accounts || [];
       let cnCount = 0, intlCount = 0, activeCount = 0, remSum = 0, totSum = 0, expSum = 0;
       let dailyDone = 0, cnDone = 0, intlDone = 0, cnPending = 0, intlPending = 0;
+      let cnEnabled = 0, intlEnabled = 0, unreadable = 0, unknownBalances = 0;
 
       for (const a of all) {
         const completed = isDailyCompleted(a);
         if (a.site === "workbuddy") {
           cnCount++;
+          if (!a.disabled) cnEnabled++;
           if (!a.disabled && !completed) cnPending++;
         } else if (a.site === "workbuddy-ai") {
           intlCount++;
+          if (!a.disabled) intlEnabled++;
           if (!a.disabled && !completed) intlPending++;
+        } else if (!a.disabled) {
+          unreadable++; // its credential could not be loaded, so the site is unknown
         }
         if (!a.disabled && !a.unavailable) activeCount++;
         if (a.quota) {
           remSum += Number(a.quota.remaining || 0);
           totSum += Number(a.quota.total || 0);
           expSum += Number(a.quota.expiring_amount || 0);
+        } else {
+          unknownBalances++;
         }
         if (completed) {
           dailyDone++;
@@ -5903,23 +5984,24 @@
       renderHeaderMeta(all.length, activeCount, cnCount, intlCount, dashboardData.scheduler);
       renderVaultPulse(all);
 
-      lastToolbarCounts = { cnCount, cnPending, intlCount, intlPending };
+      lastToolbarCounts = { cnCount, cnPending, cnDone, cnEnabled, intlCount, intlPending, intlDone, intlEnabled, unreadable };
       updateToolbarButtons(cnCount, cnPending, intlCount, intlPending);
 
       const remPct = totSum > 0 ? Math.max(0, Math.min(100, (remSum / totSum) * 100)) : 0;
       const usedPct = totSum > 0 ? Math.max(0, 100 - remPct) : 0;
-      el("valCreditsPct").textContent = totSum > 0 ? `${remPct.toFixed(0)}% 剩余` : "--%";
+      el("valCreditsPct").textContent = totSum > 0 ? `${remPct.toFixed(0)}% remaining` : "--%";
       el("overviewRatioRemain").style.width = remPct.toFixed(1) + "%";
       el("overviewRatioUsed").style.width = usedPct.toFixed(1) + "%";
 
       el("valTotalCreds").textContent = String(all.length);
-      el("valTotalDesc").textContent = `国内 ${cnCount} · 国际 ${intlCount} · 活跃 ${activeCount}`;
-      el("valTotalCredits").textContent = formatCredits(remSum);
-      el("valCreditsDesc").textContent = expSum > 0
-        ? `总额度 ${formatCredits(totSum)} · 近期到期 ${formatCredits(expSum)}`
-        : `总额度 ${formatCredits(totSum)}`;
+      el("valTotalDesc").textContent = `China ${cnCount} · International ${intlCount} · Active ${activeCount}`;
+      const noBalances = unknownBalances > 0 && unknownBalances === all.length;
+      el("valTotalCredits").textContent = noBalances ? "--" : formatCredits(remSum);
+      el("valCreditsDesc").textContent = `Total quota ${noBalances ? "--" : formatCredits(totSum)}` +
+        (expSum > 0 ? ` · Expiring soon ${formatCredits(expSum)}` : "") +
+        (unknownBalances > 0 ? ` · Accounts with unknown balance: ${unknownBalances}` : "");
       el("valDailyDone").textContent = `${dailyDone} / ${all.length}`;
-      el("valDailyDesc").textContent = all.length === 0 ? "暂无账号" : `国内已签 ${cnDone} · 国际已签 ${intlDone}`;
+      el("valDailyDesc").textContent = all.length === 0 ? "No accounts" : `China ${cnDone} · International ${intlDone}`;
 
       renderOverviewBlockedBanner(dashboardData.free_blocked_models || []);
       renderCredentialsList();
@@ -5927,7 +6009,8 @@
     }
 
     function isDailyCompleted(acc) {
-      return !!(acc && acc.daily_status && ["claimed", "done"].includes(acc.daily_status.outcome));
+      const d = todaysDailyStatus(acc);
+      return !!d && ["claimed", "done"].includes(d.outcome);
     }
 
     // ---- Account Models Modal ----
@@ -5954,10 +6037,10 @@
       el("modelsSearchInput").value = "";
       el("modelsModalTitle").textContent = formatAccountName(currentModelsData.label);
       const siteBadge = el("modelsSiteBadge");
-      siteBadge.textContent = acc.site === "workbuddy" ? "国内" : acc.site === "workbuddy-ai" ? "国际" : (acc.site || "--");
+      siteBadge.textContent = acc.site === "workbuddy" ? "China" : acc.site === "workbuddy-ai" ? "International" : (acc.site || "--");
       siteBadge.className = "badge " + (acc.site === "workbuddy" ? "badge-cn" : "badge-intl");
-      el("modelsPrefixBadge").textContent = "加载中...";
-      el("modelsListBody").innerHTML = '<div class="models-loading-state"><span class="btn-spinner"></span><span>正在读取账号模型列表...</span></div>';
+      el("modelsPrefixBadge").textContent = "Loading...";
+      el("modelsListBody").innerHTML = '<div class="models-loading-state"><span class="btn-spinner"></span><span>Loading account models...</span></div>';
       renderFreeBlockedModels([]);
       el("modelsSourceInfo").textContent = "--";
       el("cntModelsAll").textContent = "0";
@@ -5977,37 +6060,43 @@
       loadAccountModels(currentModelsData.auth_index, true);
     }
 
+    let modelsRequestSeq = 0;
+
     async function loadAccountModels(authIndex, refresh) {
+      // Only the latest request may update the dialog: an earlier one can be for
+      // an account that is no longer open.
+      const seq = ++modelsRequestSeq;
       const btn = el("btnRefreshModels");
       if (btn) {
         btn.disabled = true;
-        setButtonContent(btn, true, "刷新中", "刷新", ICONS.refresh);
+        setButtonContent(btn, true, "Refreshing", "Refresh", ICONS.refresh);
       }
       if (refresh) {
-        el("modelsListBody").innerHTML = '<div class="models-loading-state"><span class="btn-spinner"></span><span>正在刷新账号模型列表...</span></div>';
+        el("modelsListBody").innerHTML = '<div class="models-loading-state"><span class="btn-spinner"></span><span>Refreshing account models...</span></div>';
       }
       try {
         const suffix = refresh ? "&refresh=1" : "";
         const data = await apiFetch(MGMT_BASE + "/models?auth_index=" + encodeURIComponent(authIndex) + suffix);
+        if (seq !== modelsRequestSeq) return;
         currentModelsData = data;
-        el("modelsPrefixBadge").textContent = data.prefix ? ("前缀 " + data.prefix) : "无前缀";
-        el("modelsSourceInfo").textContent = (data.source === "live" ? "实时拉取" : "本地快照") +
-          (data.captured_at ? (" · 更新于 " + formatTime(data.captured_at)) : "");
+        el("modelsPrefixBadge").textContent = data.prefix ? ("Prefix " + data.prefix) : "No prefix";
+        el("modelsSourceInfo").textContent = (data.source === "live" ? "Live data" : "Local snapshot") +
+          (data.captured_at ? (" · Updated " + formatTime(data.captured_at)) : "");
         renderFreeBlockedModels(data.free_blocked_models || []);
         renderModelsList();
       } catch (err) {
-        if (err.status !== 401) {
+        if (err.status !== 401 && seq === modelsRequestSeq) {
           const listEl = el("modelsListBody");
           listEl.textContent = "";
           const errBox = document.createElement("div");
           errBox.className = "models-loading-state";
           errBox.style.color = "var(--danger-color)";
-          errBox.textContent = "加载模型失败：" + err.message;
+          errBox.textContent = "Could not load models: " + err.message;
           listEl.appendChild(errBox);
         }
       } finally {
-        if (btn) {
-          setButtonContent(btn, false, "刷新中", "刷新", ICONS.refresh);
+        if (btn && seq === modelsRequestSeq) {
+          setButtonContent(btn, false, "Refreshing", "Refresh", ICONS.refresh);
           btn.disabled = false;
         }
       }
@@ -6035,10 +6124,10 @@
       }
       const title = document.createElement("div");
       title.className = "models-blocked-title";
-      title.textContent = `免费降级阻断（${uniqueModels.length} 个模型）`;
+      title.textContent = `Previously free models blocked (${uniqueModels.length})`;
       const desc = document.createElement("div");
       desc.className = "models-blocked-desc";
-      desc.textContent = "以下模型曾为免费，当前已按付费请求拦截；允许付费后将对该模型的所有凭证生效。";
+      desc.textContent = "Paid requests for these previously free models are blocked. Allowing charges for a model applies to all credentials.";
       const list = document.createElement("div");
       list.className = "models-blocked-list";
       for (const model of uniqueModels) {
@@ -6050,7 +6139,7 @@
         const btn = document.createElement("button");
         btn.type = "button";
         btn.className = "btn btn-secondary btn-xs";
-        btn.textContent = "允许付费";
+        btn.textContent = "Allow charges";
         btn.onclick = (e) => {
           e.stopPropagation();
           clearFreeBlockedModel(model);
@@ -6073,10 +6162,10 @@
       }
       const title = document.createElement("div");
       title.className = "models-blocked-title";
-      title.textContent = "免费降级阻断";
+      title.textContent = "Previously free models blocked";
       const desc = document.createElement("div");
       desc.className = "models-blocked-desc";
-      desc.textContent = "以下模型曾为免费，当前已按付费请求拦截；清除标识后将按普通付费模型继续调度。";
+      desc.textContent = "Paid requests for these previously free models are blocked. Allow charges to route requests at the regular paid rate.";
       const list = document.createElement("div");
       list.className = "models-blocked-list";
       for (const item of items) {
@@ -6088,7 +6177,7 @@
         const btn = document.createElement("button");
         btn.type = "button";
         btn.className = "btn btn-secondary btn-xs";
-        btn.textContent = "允许付费";
+        btn.textContent = "Allow charges";
         btn.onclick = () => clearFreeBlockedModel(item.model);
         chip.append(id, btn);
         list.appendChild(chip);
@@ -6105,20 +6194,24 @@
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({ model }),
         });
-        showToast("已对该模型的所有凭证允许付费：" + model, "success");
+        showToast("Charges allowed for all credentials for model: " + model, "success");
         await loadDashboard(false);
         if (currentModelsData && currentModelsData.auth_index && el("modelsModal") && !el("modelsModal").hidden) {
           await loadAccountModels(currentModelsData.auth_index, false);
         }
       } catch (err) {
-        if (err.status !== 401) showToast("清除失败：" + err.message, "error");
+        if (err.status !== 401) {
+          showToast("Could not remove block: " + err.message, "error");
+          // Some accounts may have been updated before the failure.
+          await loadDashboard(false).catch(() => {});
+        }
       }
     }
 
     function renderModelsList() {
       const listEl = el("modelsListBody");
       if (!currentModelsData || !Array.isArray(currentModelsData.models)) {
-        listEl.innerHTML = '<div class="models-loading-state">暂无模型</div>';
+        listEl.innerHTML = '<div class="models-loading-state">No models available</div>';
         return;
       }
       const all = currentModelsData.models;
@@ -6157,7 +6250,7 @@
       if (items.length === 0) {
         const empty = document.createElement("div");
         empty.className = "models-loading-state";
-        empty.textContent = "没有匹配的模型";
+        empty.textContent = "No matching models";
         listEl.appendChild(empty);
         return;
       }
@@ -6166,11 +6259,11 @@
         const fullId = prefix + (m.id || "");
         const row = document.createElement("div");
         row.className = "model-row";
-        row.title = "点击复制 " + fullId;
+        row.title = "Click to copy " + fullId;
         row.onclick = async () => {
           const ok = await copyText(fullId);
-          if (ok) showToast("已复制 " + fullId, "info");
-          else showToast("复制失败，请手动复制", "error");
+          if (ok) showToast("Copied " + fullId, "info");
+          else showToast("Copy failed. Please copy manually.", "error");
         };
 
         const main = document.createElement("div");
@@ -6185,13 +6278,13 @@
 
         const cooldown = cooldownByModel.get(fullId.toLowerCase());
         if (cooldown) {
-          const coolTag = makeBadge("冷却至 " + formatTime(cooldown.reset_at), "badge-warning");
-          coolTag.title = "用量频率限制未重置（" + (cooldown.reason || "--") + "）· " + formatRemaining(cooldown.reset_at);
+          const coolTag = makeBadge("Cooldown until " + formatTime(cooldown.reset_at), "badge-warning");
+          coolTag.title = "Rate limit still in effect (" + (cooldown.reason || "--") + ") · " + formatRemaining(cooldown.reset_at);
           idLine.appendChild(coolTag);
         }
         if (blockedRaw.has(String(m.id || "").toLowerCase())) {
-          const blockedTag = makeBadge("已阻断", "badge-warning");
-          blockedTag.title = "曾为免费，当前非免费，已阻断付费请求；可在上方清除标识";
+          const blockedTag = makeBadge("Blocked", "badge-warning");
+          blockedTag.title = "This model is no longer free. Paid requests are blocked until you allow charges above.";
           idLine.appendChild(blockedTag);
         }
 
@@ -6214,7 +6307,7 @@
         if (m.name && m.name !== m.id) subParts.push(m.name);
         if (m.context_length > 0) subParts.push("Ctx " + formatTokensK(m.context_length));
         if (m.max_output_tokens > 0) subParts.push("Out " + formatTokensK(m.max_output_tokens));
-        sub.textContent = subParts.join(" · ") || "文本模型";
+        sub.textContent = subParts.join(" · ") || "Text model";
 
         main.append(idLine, sub);
 
@@ -6235,7 +6328,7 @@
           rateEl.textContent = "x" + Number(m.credit_rate).toFixed(2);
         } else {
           rateEl.className = "rate-badge rate-unknown";
-          rateEl.textContent = "未知倍率";
+          rateEl.textContent = "Unknown multiplier";
         }
         const copyIcon = document.createElement("span");
         copyIcon.style.display = "inline-flex";
@@ -6269,10 +6362,13 @@
       activeBatchOp = "refresh";
       updateToolbarButtons();
       try {
-        await loadDashboard(true);
-        showToast("已刷新全部账号配额与今日状态", "success");
+        const data = await loadDashboard(true);
+        const enabled = (data.accounts || []).filter(a => !a.disabled);
+        const failed = enabled.filter(a => a.error || a.daily_error).length;
+        if (failed > 0) showToast(`Refresh incomplete. Accounts with a failed lookup: ${failed} of ${enabled.length}`, "error");
+        else showToast("Refreshed quotas and today's check-in status for all accounts", "success");
       } catch (err) {
-        if (err.status !== 401) showToast("刷新失败：" + err.message, "error");
+        if (err.status !== 401) showToast("Refresh failed: " + err.message, "error");
       } finally {
         activeBatchOp = null;
         renderDashboard();
@@ -6281,10 +6377,6 @@
 
     async function refreshPanelStatus() {
       if (toolbarBusy()) return;
-      if (currentTabId === "config" && configFormDirty()) {
-        showToast("配置有未保存更改，请先保存或重置后再刷新状态", "info");
-        return;
-      }
       await refreshAllAccounts();
       if (currentTabId === "usage") await loadUsageStats(false, true);
     }
@@ -6294,15 +6386,17 @@
       busyKeys.add("q:" + authIndex);
       renderDashboard();
       try {
-        await apiFetch(MGMT_BASE + "/credits", {
+        const res = await apiFetch(MGMT_BASE + "/credits", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({ auth_index: authIndex })
         });
         await loadDashboard(false);
-        showToast("配额已刷新", "success");
+        const dailyError = res.accounts && res.accounts[0] && res.accounts[0].daily_error;
+        if (dailyError) showToast("Quota refreshed, but the check-in status could not be loaded: " + dailyError, "error");
+        else showToast("Quota refreshed", "success");
       } catch (err) {
-        if (err.status !== 401) showToast("刷新配额失败：" + err.message, "error");
+        if (err.status !== 401) showToast("Could not refresh quota: " + err.message, "error");
       } finally {
         busyKeys.delete("q:" + authIndex);
         renderDashboard();
@@ -6324,7 +6418,7 @@
         const ok = item.outcome === "claimed" || item.outcome === "done";
         showToast(`${formatAccountName(acc.label || acc.auth_index)}: ${item.message || item.outcome}`, ok ? "success" : (item.outcome === "failed" ? "error" : "info"));
       } catch (err) {
-        if (err.status !== 401) showToast("执行失败：" + err.message, "error");
+        if (err.status !== 401) showToast("Check-in failed: " + err.message, "error");
       } finally {
         busyKeys.delete("d:" + acc.auth_index);
         renderDashboard();
@@ -6344,10 +6438,16 @@
         await loadDashboard(false);
         const results = res.results || [];
         const okCount = results.filter(r => r.outcome === "claimed" || r.outcome === "done").length;
-        const toastType = okCount === results.length ? "success" : (okCount === 0 ? "error" : "info");
-        showToast(`${label}完成：处理 ${results.length} 个，成功/已完成 ${okCount} 个`, toastType);
+        const failedCount = results.filter(r => r.outcome === "failed").length;
+        if (results.length === 0) {
+          showToast(`${label}: no enabled accounts were found`, "info");
+        } else {
+          showToast(`${label} finished. Processed: ${results.length}, checked in or already complete: ${okCount}` +
+            (failedCount > 0 ? `, failed: ${failedCount}` : ""),
+            failedCount > 0 ? "error" : okCount === results.length ? "success" : "info");
+        }
       } catch (err) {
-        if (err.status !== 401) showToast(`${label}失败：` + err.message, "error");
+        if (err.status !== 401) showToast(`${label} failed: ` + err.message, "error");
       } finally {
         activeBatchOp = null;
         renderDashboard();
@@ -6358,7 +6458,7 @@
       if (toolbarBusy()) return;
       const accountIds = Array.from(document.querySelectorAll(".transfer-select:checked"))
         .map(input => input.dataset.authIndex).filter(Boolean);
-      if (accountIds.length === 0) { showToast("请先勾选要导出的账号", "error"); return; }
+      if (accountIds.length === 0) { showToast("Select accounts to export first.", "error"); return; }
       activeTransferOp = "export";
       refreshToolbarButtons();
       try {
@@ -6374,8 +6474,8 @@
         document.querySelectorAll(".transfer-select:checked").forEach(input => {
           input.checked = false;
         });
-        showToast(`已导出 ${accounts.length} 个账号`, "success");
-      } catch (err) { if (err.status !== 401) showToast("导出失败：" + err.message, "error"); }
+        showToast(`Accounts exported: ${accounts.length}`, "success");
+      } catch (err) { if (err.status !== 401) showToast("Export failed: " + err.message, "error"); }
       finally {
         activeTransferOp = null;
         refreshToolbarButtons();
@@ -6404,7 +6504,7 @@
       if (account.nickname) parts.push(account.nickname);
       if (account.email) parts.push(account.email);
       if (account.uid) parts.push("UID " + account.uid);
-      return parts.length ? parts.join(" · ") : `记录 ${account.index + 1}`;
+      return parts.length ? parts.join(" · ") : `Record ${account.index + 1}`;
     }
 
     function renderTransferPreview() {
@@ -6435,9 +6535,15 @@
         const problem = document.createElement("span");
         problem.className = "transfer-preview-problem";
         problem.textContent = account.importable
-          ? (account.has_token ? "可导入" : "缺少令牌")
-          : account.problem || "不可导入";
+          ? (account.has_token ? "Ready to import" : "Missing token")
+          : account.problem || "Cannot import";
         row.appendChild(problem);
+        if (account.warning) {
+          const warning = document.createElement("span");
+          warning.className = "transfer-preview-warning";
+          warning.textContent = account.warning;
+          row.appendChild(warning);
+        }
         list.appendChild(row);
       });
       const total = pendingTransferPreview.length;
@@ -6458,7 +6564,7 @@
       const button = el("btnTransferConfirm");
       if (button) button.disabled = toolbarBusy() || !pendingTransferText || selected.length === 0;
       const summary = el("transferPreviewSummary");
-      if (summary) summary.textContent = `已选择 ${selected.length} 条记录`;
+      if (summary) summary.textContent = `Selected: ${selected.length}`;
       const selectAll = el("transferSelectAll");
       if (selectAll) {
         const importable = pendingTransferPreview.filter(account => account.importable).length;
@@ -6493,7 +6599,7 @@
         renderTransferPreview();
         openModalEl(el("transferModal"));
       } catch (err) {
-        if (err.status !== 401) showToast("导入失败：" + err.message, "error");
+        if (err.status !== 401) showToast("Import failed: " + err.message, "error");
       } finally {
         activeTransferOp = null;
         refreshToolbarButtons();
@@ -6503,7 +6609,7 @@
     async function confirmTransferImport() {
       if (toolbarBusy() || !pendingTransferText) return;
       const indexes = selectedTransferIndexes();
-      if (indexes.length === 0) { setTransferModalError("请至少选择一条可导入记录"); return; }
+      if (indexes.length === 0) { setTransferModalError("Select at least one eligible record."); return; }
       activeTransferOp = "import";
       refreshToolbarButtons();
       setTransferModalError("");
@@ -6514,8 +6620,8 @@
         });
         closeTransferModal();
         await loadDashboard(false);
-        const duplicates = result.duplicated ? `，覆盖重复 ${result.duplicated} 条` : "";
-        showToast(`导入完成：${result.imported} 条，跳过 ${result.skipped} 条${duplicates}`, "success");
+        const duplicates = result.duplicated ? `, duplicates overwritten: ${result.duplicated}` : "";
+        showToast(`Import complete. Imported: ${result.imported}, skipped: ${result.skipped}${duplicates}`, "success");
       } catch (err) {
         if (err.status !== 401) setTransferModalError(err.message);
       } finally {
@@ -6550,7 +6656,7 @@
       if (!key) {
         el("credentialsContainer").innerHTML =
           '<div class="empty-state"><div class="empty-state-icon">' + ICONS.inbox +
-          '</div><div>等待连接 CPA 管理接口，请点击上方「密钥」完成认证。</div></div>';
+          '</div><div>Waiting for the CPA management API. Click Key above to authenticate.</div></div>';
         openKeyModal();
         return;
       }

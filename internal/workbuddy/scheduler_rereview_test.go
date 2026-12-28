@@ -116,13 +116,13 @@ func TestAutomaticDailyActionsSlowSuccessWithStaleStatusAndAliases(t *testing.T)
 		if probes != 1 || submissions != 1 {
 			t.Errorf("late success + stale status before alias: got %d probes/%d submissions, want 1/1", probes, submissions)
 		}
-		if got := s.SchedulerSnapshot().LastRunSummary; !strings.Contains(got, "新签到 1") {
+		if got := s.SchedulerSnapshot().LastRunSummary; !strings.Contains(got, "New check-ins: 1") {
 			t.Errorf("late confirmed success missing from summary: %q", got)
 		}
 	})
 }
 
-func TestAutomaticDailyActionsAmbiguousSubmissionSurvivesMidnightReplan(t *testing.T) {
+func TestAutomaticDailyActionsAmbiguousSubmissionSurvivesReplan(t *testing.T) {
 	oldLocal := time.Local
 	time.Local = time.FixedZone("UTC+8", 8*3600)
 	t.Cleanup(func() { time.Local = oldLocal })
@@ -130,7 +130,7 @@ func TestAutomaticDailyActionsAmbiguousSubmissionSurvivesMidnightReplan(t *testi
 		midnight := schedulerTestMidnight()
 		s := workbuddy.New()
 		defer s.Close()
-		if err := s.Reconfigure([]byte("auto_checkin_time: '23:00'\n")); err != nil {
+		if err := s.Reconfigure([]byte("auto_checkin_time: '00:00'\n")); err != nil {
 			t.Fatal(err)
 		}
 		h := newFakeHostHarness(t, []workbuddy.AuthData{parsedIdentity(t, "workbuddy", "")})
@@ -148,15 +148,15 @@ func TestAutomaticDailyActionsAmbiguousSubmissionSurvivesMidnightReplan(t *testi
 		}
 		s.EnsureScheduler(h.call)
 		select {
-		case <-first: // The active window belongs to yesterday's 23:00 anchor.
-		case <-time.After(2*time.Hour + time.Second):
-			t.Fatal("no submission in the previous anchor's active window")
+		case <-first:
+		case <-time.After(4 * time.Hour):
+			t.Fatal("no submission in the first window")
 		}
 		synctest.Wait()
-		if err := s.Reconfigure([]byte("auto_checkin_time: '00:30'\n")); err != nil {
+		if err := s.Reconfigure([]byte("auto_checkin_time: '05:00'\n")); err != nil {
 			t.Fatal(err)
 		}
-		time.Sleep(time.Until(midnight.Add(3*time.Hour + 31*time.Minute)))
+		time.Sleep(time.Until(midnight.Add(9 * time.Hour)))
 		synctest.Wait()
 		if probes != 1 || submissions != 1 {
 			t.Errorf("same business day with new anchor: got %d probes/%d submissions, want 1/1", probes, submissions)
@@ -185,7 +185,7 @@ func TestAutomaticDailyActionsAmbiguousSubmissionDoesNotRetryOrUseAlias(t *testi
 		if probes != 1 || submissions != 1 {
 			t.Errorf("ambiguous submit: got %d probes/%d submissions, want 1/1", probes, submissions)
 		}
-		if got := s.SchedulerSnapshot().LastRunSummary; !strings.Contains(got, "失败 1") {
+		if got := s.SchedulerSnapshot().LastRunSummary; !strings.Contains(got, "Failed: 1") {
 			t.Errorf("ambiguous result must not be shown as successful: %q", got)
 		}
 	})

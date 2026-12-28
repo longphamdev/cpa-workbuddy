@@ -432,6 +432,20 @@ func localToolRef(root map[string]any, s map[string]any) map[string]any {
 	return s
 }
 
+// resolveToolRef follows a chain of local references. A cycle or an unknown
+// target ends the chain at the last schema reached.
+func resolveToolRef(root map[string]any, s map[string]any) map[string]any {
+	var seen []string
+	for {
+		ref, ok := s["$ref"].(string)
+		if !ok || slices.Contains(seen, ref) {
+			return s
+		}
+		seen = append(seen, ref)
+		s = localToolRef(root, s)
+	}
+}
+
 func typeToolUnions(s, root map[string]any) bool {
 	changed := false
 	if _, typed := s["type"]; !typed {
@@ -504,7 +518,7 @@ func objectToolRoot(s, root map[string]any, depth int) bool {
 		if !ok {
 			return nil
 		}
-		branch = localToolRef(root, branch)
+		branch = resolveToolRef(root, branch)
 		if depth < 8 && toolSchemaHasUnion(branch) {
 			// Flatten a copy: a definition used as a root branch remains intact.
 			copy := make(map[string]any, len(branch))
