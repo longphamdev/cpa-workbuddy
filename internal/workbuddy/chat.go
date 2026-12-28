@@ -132,7 +132,7 @@ func (s *Service) execute(ctx context.Context, method string, raw []byte, call f
 	if streaming && req.StreamID == "" {
 		return nil, failure("invalid_request", "streaming execution requires a host stream ID", 400)
 	}
-	prepared, err := s.prepareChat(req)
+	prepared, err := s.prepareChat(req, call)
 	if err != nil {
 		return nil, err
 	}

@@ -59,7 +59,7 @@ type chatMessage struct {
 	toolResult bool
 }
 
-func (s *Service) prepareChat(req executorRequest) (preparedChat, error) {
+func (s *Service) prepareChat(req executorRequest, call func(string, []byte) ([]byte, error)) (preparedChat, error) {
 	headers, err := (AuthData{ID: req.AuthID, Provider: req.AuthProvider, StorageJSON: req.StorageJSON}).RequestHeaders()
 	if err != nil {
 		return preparedChat{}, err
@@ -86,7 +86,7 @@ func (s *Service) prepareChat(req executorRequest) (preparedChat, error) {
 		format = "claude"
 	}
 	capabilities := accountChatModel(stored, req.AuthID, model)
-	if err := s.enforceFreeModelGuard(stored, req.AuthID, requestedModel, model, capabilities); err != nil {
+	if err := s.enforceFreeModelGuard(stored, req.AuthID, chosen, req.Model, requestedModel, model, capabilities, call); err != nil {
 		return preparedChat{}, err
 	}
 	translation, payload, err := translateChatRequest(req, format, model, capabilities)
