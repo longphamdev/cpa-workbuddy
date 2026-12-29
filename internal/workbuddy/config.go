@@ -30,6 +30,7 @@ type PluginConfig struct {
 	CNModelPrefix         bool    `json:"cn_model_prefix" yaml:"cn_model_prefix"`
 	IntlModelPrefix       bool    `json:"intl_model_prefix" yaml:"intl_model_prefix"`
 	SmartModelAggregation bool    `json:"smart_model_aggregation" yaml:"smart_model_aggregation"`
+	RoundRobin            bool    `json:"round_robin" yaml:"round_robin"`
 	BlockPaidAfterFree    bool    `json:"block_paid_after_free" yaml:"block_paid_after_free"`
 	ExcludeAutoModels     bool    `json:"exclude_auto_models" yaml:"exclude_auto_models"`
 	AutoCheckinEnabled    bool    `json:"auto_checkin_enabled" yaml:"auto_checkin_enabled"`
@@ -53,6 +54,7 @@ func DefaultPluginConfig() PluginConfig {
 		CNModelPrefix:         true,
 		IntlModelPrefix:       true,
 		SmartModelAggregation: true,
+		RoundRobin:            false,
 		BlockPaidAfterFree:    false,
 		ExcludeAutoModels:     true,
 		AutoCheckinEnabled:    true,
@@ -82,6 +84,12 @@ func ConfigFields() []ConfigField {
 			Type:        "boolean",
 			Default:     true,
 			Description: "Aggregate regional/free model variants into clean IDs and prefer free variants when routing",
+		},
+		{
+			Name:        "round_robin",
+			Type:        "boolean",
+			Default:     false,
+			Description: "Rotate WorkBuddy accounts per request instead of sticky session affinity (Restart CPA after changing)",
 		},
 		{
 			Name:        "block_paid_after_free",
@@ -342,6 +350,11 @@ func (s *Service) modelPrefixEnabled(siteID string) bool {
 
 func (s *Service) smartModelAggregationEnabled() bool {
 	return s.Config().SmartModelAggregation
+}
+
+// RoundRobinEnabled reports whether per-request round-robin scheduling is enabled.
+func (s *Service) RoundRobinEnabled() bool {
+	return s.Config().RoundRobin
 }
 
 func (s *Service) excludeAutoModelsEnabled() bool {

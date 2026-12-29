@@ -58,6 +58,7 @@ type capabilities struct {
 	ExecutorModelScope    string   `json:"executor_model_scope"`
 	ExecutorInputFormats  []string `json:"executor_input_formats"`
 	ExecutorOutputFormats []string `json:"executor_output_formats"`
+	Scheduler             bool     `json:"scheduler,omitempty"`
 }
 
 type lifecycleRequest struct {
@@ -150,7 +151,7 @@ func (r *Runtime) Handle(method string, raw []byte) []byte {
 		return Failure("plugin_shutdown", "plugin has shut down", 503)
 	}
 	switch method {
-	case "auth.identifier", "auth.parse", "auth.login.start", "auth.login.poll", "auth.refresh", "model.static", "model.for_auth", "executor.identifier", "executor.execute", "executor.execute_stream", "executor.count_tokens", "executor.http_request", "quota.identifier", "quota.describe", "quota.fetch", "quota.reset":
+	case "auth.identifier", "auth.parse", "auth.login.start", "auth.login.poll", "auth.refresh", "model.static", "model.for_auth", "executor.identifier", "executor.execute", "executor.execute_stream", "executor.count_tokens", "executor.http_request", "quota.identifier", "quota.describe", "quota.fetch", "quota.reset", "scheduler.pick":
 		if !r.registered {
 			return Failure("not_registered", "plugin.register must succeed first", 409)
 		}
@@ -160,7 +161,12 @@ func (r *Runtime) Handle(method string, raw []byte) []byte {
 		r.active.Add(1)
 		ctx := r.ctx
 		r.mu.Unlock()
-		result := r.handleAuth(ctx, method, raw)
+		var result []byte
+		if method == "scheduler.pick" {
+			result = r.handleSchedulerPick(raw)
+		} else {
+			result = r.handleAuth(ctx, method, raw)
+		}
 		r.mu.Lock()
 		r.active.Done()
 		return result
@@ -202,6 +208,7 @@ func (r *Runtime) Handle(method string, raw []byte) []byte {
 				ExecutorModelScope:    "oauth",
 				ExecutorInputFormats:  []string{"openai", "openai-response", "claude", "gemini"},
 				ExecutorOutputFormats: []string{"openai", "openai-response", "claude", "gemini"},
+				Scheduler:             r.auth.RoundRobinEnabled(),
 			},
 		})
 	case "plugin.quiesce":

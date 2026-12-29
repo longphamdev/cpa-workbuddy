@@ -56,17 +56,24 @@ func TestPublicRegistrationAndLifecycle(t *testing.T) {
 	if string(response["ok"]) != "true" || result.SchemaVersion != 10 || result.Metadata.Name != "CPA WorkBuddy" || result.Metadata.Version != workbuddy.Version() {
 		t.Fatalf("unexpected registration: %s", response)
 	}
-	if result.Metadata.Author == "" || !strings.HasPrefix(result.Metadata.GitHubRepository, "https://github.com/") || len(result.Metadata.ConfigFields) != 9 {
-		t.Fatalf("metadata must meet CPA validPlugin with 9 ConfigFields: %+v", result.Metadata)
+	if result.Metadata.Author == "" || !strings.HasPrefix(result.Metadata.GitHubRepository, "https://github.com/") || len(result.Metadata.ConfigFields) != 10 {
+		t.Fatalf("metadata must meet CPA validPlugin with 10 ConfigFields: %+v", result.Metadata)
 	}
 	blockField := false
+	roundRobinField := false
 	for _, field := range result.Metadata.ConfigFields {
 		if field.Name == "block_paid_after_free" && field.Type == "boolean" && field.Default == false {
 			blockField = true
 		}
+		if field.Name == "round_robin" && field.Type == "boolean" && field.Default == false {
+			roundRobinField = true
+		}
 	}
 	if !blockField {
 		t.Fatalf("registration is missing block_paid_after_free metadata: %+v", result.Metadata.ConfigFields)
+	}
+	if !roundRobinField {
+		t.Fatalf("registration is missing round_robin metadata: %+v", result.Metadata.ConfigFields)
 	}
 	if len(result.Capabilities) != 8 || string(result.Capabilities["management_api"]) != "true" || string(result.Capabilities["quota_provider"]) != "true" || string(result.Capabilities["auth_provider"]) != "true" || string(result.Capabilities["model_provider"]) != "true" || string(result.Capabilities["executor"]) != "true" || string(result.Capabilities["executor_model_scope"]) != `"oauth"` || string(result.Capabilities["executor_input_formats"]) != `["openai","openai-response","claude","gemini"]` || string(result.Capabilities["executor_output_formats"]) != `["openai","openai-response","claude","gemini"]` {
 		t.Fatalf("unexpected capabilities: %v", result.Capabilities)

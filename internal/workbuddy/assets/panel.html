@@ -3500,6 +3500,18 @@
               </div>
               <div class="field-row">
                 <div class="field-copy">
+                  <label class="field-title" for="cfgRoundRobin">Round-robin accounts per request</label>
+                  <span class="field-hint">Rotate accounts on each request instead of keeping a session on one account. Global fill-first behavior is unchanged. Restart CPA after changing.</span>
+                </div>
+                <div class="field-control">
+                  <label class="toggle-switch">
+                    <input type="checkbox" id="cfgRoundRobin" onchange="onConfigFormInput()">
+                    <span class="toggle-slider"></span>
+                  </label>
+                </div>
+              </div>
+              <div class="field-row">
+                <div class="field-copy">
                   <label class="field-title" for="cfgBlockPaidAfterFree">Block charges for previously free models</label>
                   <span class="field-hint">Track free models and block paid requests if they lose their free status. Turning this off stops tracking.</span>
                 </div>
@@ -5394,6 +5406,7 @@
         cn_model_prefix: el("cfgCnPrefix").checked,
         intl_model_prefix: el("cfgIntlPrefix").checked,
         smart_model_aggregation: el("cfgSmartAggregation").checked,
+        round_robin: el("cfgRoundRobin").checked,
         block_paid_after_free: el("cfgBlockPaidAfterFree").checked,
         exclude_auto_models: el("cfgExcludeAutoModels").checked,
         auto_checkin_enabled: el("cfgAutoEnabled").checked,
@@ -5489,6 +5502,7 @@
         cn_model_prefix: !!cfg.cn_model_prefix,
         intl_model_prefix: !!cfg.intl_model_prefix,
         smart_model_aggregation: !!cfg.smart_model_aggregation,
+        round_robin: cfg.round_robin === true,
         block_paid_after_free: cfg.block_paid_after_free === true,
         exclude_auto_models: cfg.exclude_auto_models !== false,
         auto_checkin_enabled: !!cfg.auto_checkin_enabled,
@@ -5499,6 +5513,7 @@
       apply("cn_model_prefix", "cfgCnPrefix", "checked");
       apply("intl_model_prefix", "cfgIntlPrefix", "checked");
       apply("smart_model_aggregation", "cfgSmartAggregation", "checked");
+      apply("round_robin", "cfgRoundRobin", "checked");
       apply("block_paid_after_free", "cfgBlockPaidAfterFree", "checked");
       apply("exclude_auto_models", "cfgExcludeAutoModels", "checked");
       apply("auto_checkin_enabled", "cfgAutoEnabled", "checked");
