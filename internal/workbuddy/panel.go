@@ -540,7 +540,7 @@ func (s *Service) fetchAccountModels(ctx context.Context, callbackID string, cal
 			return nil, hErr
 		}
 		var cfg json.RawMessage
-		if reqErr := request(ctx, r.Site, callbackID, call, http.MethodGet, "/v3/config", headers, nil, &cfg); reqErr != nil {
+		if reqErr := s.requestWithProxy(ctx, r.Site, callbackID, call, r.Auth.ProxyURL, http.MethodGet, "/v3/config", headers, nil, &cfg); reqErr != nil {
 			return nil, reqErr
 		}
 		return cfg, nil

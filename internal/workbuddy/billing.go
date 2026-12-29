@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"math"
 	"net/http"
@@ -355,11 +356,11 @@ func (s *Service) fetchAccountQuota(ctx context.Context, callbackID string, call
 }
 
 func (s *Service) fetchQuotaWithRefresh(ctx context.Context, callbackID string, call func(string, []byte) ([]byte, error), rec hostAuthRecord) (QuotaSnapshot, hostAuthRecord, error) {
-	snap, err := fetchQuotaForRecord(ctx, callbackID, call, rec, time.Now())
+	snap, err := s.fetchQuotaForRecord(ctx, callbackID, call, rec, time.Now())
 	if err != nil && isAPIUnauthorized(err) {
 		if refreshed, rErr := s.refreshAndSaveRecord(ctx, callbackID, call, rec); rErr == nil {
 			rec = refreshed
-			snap, err = fetchQuotaForRecord(ctx, callbackID, call, rec, time.Now())
+			snap, err = s.fetchQuotaForRecord(ctx, callbackID, call, rec, time.Now())
 		}
 	}
 	if err != nil {
@@ -417,13 +418,13 @@ type enterpriseUsageDTO struct {
 	CycleResetTime string    `json:"cycleResetTime"`
 }
 
-func fetchQuotaForRecord(ctx context.Context, callbackID string, call func(string, []byte) ([]byte, error), rec hostAuthRecord, now time.Time) (QuotaSnapshot, error) {
+func (s *Service) fetchQuotaForRecord(ctx context.Context, callbackID string, call func(string, []byte) ([]byte, error), rec hostAuthRecord, now time.Time) (QuotaSnapshot, error) {
 	scope := "personal"
 	if rec.Stored.EnterpriseID != "" {
 		scope = "enterprise"
 	}
 	var summary resourceSummaryDTO
-	payload, err := callWorkBuddyAPI(ctx, rec, callbackID, call, http.MethodPost, resourceSummaryPath, []byte("{}"), &summary)
+	payload, err := s.callWorkBuddyAPI(ctx, rec, callbackID, call, http.MethodPost, resourceSummaryPath, []byte("{}"), &summary)
 	if err != nil {
 		return QuotaSnapshot{}, err
 	}
@@ -434,7 +435,7 @@ func fetchQuotaForRecord(ctx context.Context, callbackID string, call func(strin
 
 	if scope == "enterprise" && len(summary.Packages) == 0 && len(summary.CreditGroups) == 0 {
 		var ent enterpriseUsageDTO
-		payload, err := callWorkBuddyAPI(ctx, rec, callbackID, call, http.MethodPost, enterpriseUsagePath, []byte("{}"), &ent)
+		payload, err := s.callWorkBuddyAPI(ctx, rec, callbackID, call, http.MethodPost, enterpriseUsagePath, []byte("{}"), &ent)
 		if err != nil {
 			return QuotaSnapshot{}, err
 		}
@@ -446,14 +447,14 @@ func fetchQuotaForRecord(ctx context.Context, callbackID string, call func(strin
 
 	// Some credits appear only in the package lists, so without them the
 	// balance is unknown.
-	packages, err := fetchDetailPackages(ctx, rec, callbackID, call, now)
+	packages, err := s.fetchDetailPackages(ctx, rec, callbackID, call, now)
 	if err != nil {
 		return QuotaSnapshot{}, err
 	}
 	return buildPersonalQuotaSnapshot(rec, summary, packages, now), nil
 }
 
-func fetchDetailPackages(ctx context.Context, rec hostAuthRecord, callbackID string, call func(string, []byte) ([]byte, error), now time.Time) ([]resourcePackageDTO, error) {
+func (s *Service) fetchDetailPackages(ctx context.Context, rec hostAuthRecord, callbackID string, call func(string, []byte) ([]byte, error), now time.Time) ([]resourcePackageDTO, error) {
 	day := now.In(beijingLocation).Format("2006-01-02")
 	queries := []struct {
 		path string
@@ -502,7 +503,7 @@ func fetchDetailPackages(ctx context.Context, rec hostAuthRecord, callbackID str
 				Accounts   []resourcePackageDTO `json:"Accounts"`
 				TotalCount int                  `json:"TotalCount"`
 			}
-			reply, err := callWorkBuddyAPI(ctx, rec, callbackID, call, http.MethodPost, q.path, payload, &pageResp)
+			reply, err := s.callWorkBuddyAPI(ctx, rec, callbackID, call, http.MethodPost, q.path, payload, &pageResp)
 			if err != nil {
 				return out, err
 			}
@@ -893,11 +894,11 @@ func (s *Service) probeCheckin(ctx context.Context, callbackID string, call func
 		PerformedAt: now,
 	}
 	var st checkinStatusDTO
-	payload, err := callWorkBuddyAPI(ctx, rec, callbackID, call, http.MethodPost, checkinStatusPath, []byte("{}"), &st)
+	payload, err := s.callWorkBuddyAPI(ctx, rec, callbackID, call, http.MethodPost, checkinStatusPath, []byte("{}"), &st)
 	if err != nil && isAPIUnauthorized(err) {
 		if refreshed, rErr := s.refreshAndSaveRecord(ctx, callbackID, call, rec); rErr == nil {
 			rec = refreshed
-			payload, err = callWorkBuddyAPI(ctx, rec, callbackID, call, http.MethodPost, checkinStatusPath, []byte("{}"), &st)
+			payload, err = s.callWorkBuddyAPI(ctx, rec, callbackID, call, http.MethodPost, checkinStatusPath, []byte("{}"), &st)
 		}
 	}
 	if err != nil {
@@ -953,7 +954,7 @@ func (s *Service) executeCheckin(ctx context.Context, callbackID string, call fu
 	const maxAttempts = 3
 	for attempt := range maxAttempts {
 		var got checkinResultDTO
-		_, err := callWorkBuddyAPI(ctx, rec, callbackID, call, http.MethodPost, dailyCheckinPath, []byte("{}"), &got)
+		_, err := s.callWorkBuddyAPI(ctx, rec, callbackID, call, http.MethodPost, dailyCheckinPath, []byte("{}"), &got)
 		if err == nil {
 			res.Outcome = "claimed"
 			res.Credit = float64(got.Credit)
@@ -999,7 +1000,7 @@ func (s *Service) executeCheckin(ctx context.Context, callbackID string, call fu
 
 		if apiErr.status == http.StatusUnauthorized || apiErr.invalidToken {
 			var probe resourceSummaryDTO
-			if _, probeErr := callWorkBuddyAPI(ctx, rec, callbackID, call, http.MethodPost, resourceSummaryPath, []byte("{}"), &probe); probeErr == nil {
+			if _, probeErr := s.callWorkBuddyAPI(ctx, rec, callbackID, call, http.MethodPost, resourceSummaryPath, []byte("{}"), &probe); probeErr == nil {
 				res.Outcome = "ineligible"
 				res.Message = "The credential is valid, but this account can only check in through the official client"
 				res.PerformedAt = time.Now().UTC()
@@ -1179,11 +1180,11 @@ func applySiteAPIHeaders(headers map[string][]string, siteID, path string) {
 	}
 }
 
-func callWorkBuddyAPI(ctx context.Context, rec hostAuthRecord, callbackID string, call func(string, []byte) ([]byte, error), method, path string, body []byte, target any) (_ json.RawMessage, resultErr error) {
+func (s *Service) callWorkBuddyAPI(ctx context.Context, rec hostAuthRecord, callbackID string, call func(string, []byte) ([]byte, error), method, path string, body []byte, target any) (_ json.RawMessage, resultErr error) {
 	if ctx.Err() != nil {
 		return nil, failure("request_cancelled", "WorkBuddy request was cancelled", 408)
 	}
-	if call == nil {
+	if call == nil && strings.TrimSpace(rec.Auth.ProxyURL) == "" {
 		return nil, failure("host_unavailable", "host HTTP callback is unavailable", 503)
 	}
 	headers, err := rec.Auth.RequestHeaders()
@@ -1201,6 +1202,8 @@ func callWorkBuddyAPI(ctx context.Context, rec hostAuthRecord, callbackID string
 		Headers:        headers,
 		Body:           body,
 		HostCallbackID: callbackID,
+		proxyURL:       rec.Auth.ProxyURL,
+		service:        s,
 	}
 	var submit *checkinSubmission
 	if path == dailyCheckinPath {
@@ -1238,6 +1241,9 @@ func callWorkBuddyAPI(ctx context.Context, rec hostAuthRecord, callbackID string
 		return nil, failure("request_cancelled", "WorkBuddy request was cancelled", 408)
 	}
 	if err != nil {
+		if detail, ok := errors.AsType[*Error](err); ok {
+			return nil, detail
+		}
 		return nil, failure("host_http_failed", "host HTTP request failed", 502)
 	}
 	var envelope struct {

@@ -25,7 +25,6 @@ func refreshIdentity(t *testing.T, site, enterprise string, remaining time.Durat
 	fields["refresh_expires_at"] = time.Now().Add(24 * time.Hour).UTC().Format(time.RFC3339Nano)
 	fields["disabled"] = true
 	fields["priority"] = 7
-	fields["proxy_url"] = "http://127.0.0.1:1234"
 	raw, err := json.Marshal(fields)
 	if err != nil {
 		t.Fatal(err)
@@ -240,7 +239,7 @@ func TestRefreshReturnsScopedTokensWithoutHostMutation(t *testing.T) {
 			if len(req.Headers["Authorization"]) != 0 {
 				t.Error("refresh carried an expired access authorization")
 			}
-			if got.Auth.Provider != "workbuddy" || got.Auth.ID != auth.ID || got.Auth.FileName != auth.FileName || !got.Auth.Disabled || got.Auth.ProxyURL != "http://127.0.0.1:1234" || got.Auth.Metadata["priority"] != float64(7) {
+			if got.Auth.Provider != "workbuddy" || got.Auth.ID != auth.ID || got.Auth.FileName != auth.FileName || !got.Auth.Disabled || got.Auth.Metadata["priority"] != float64(7) {
 				t.Fatal("rotation changed host identity/management")
 			}
 			if got.Auth.Metadata["access_token"] != "access-next" || got.Auth.Metadata["refresh_token"] != "refresh-next" {

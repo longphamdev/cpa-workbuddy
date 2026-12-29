@@ -287,7 +287,7 @@ func (s *Service) renewAccount(ctx context.Context, auth AuthData, callbackID st
 	var token tokenData
 	refreshCtx, cancelRefresh := context.WithTimeout(context.WithoutCancel(ctx), refreshRequestTimeout)
 	defer cancelRefresh()
-	if err := request(refreshCtx, chosen, callbackID, call, "POST", "/v2/plugin/auth/token/refresh", headers, []byte("{}"), &token); err != nil {
+	if err := s.requestWithProxy(refreshCtx, chosen, callbackID, call, auth.ProxyURL, "POST", "/v2/plugin/auth/token/refresh", headers, []byte("{}"), &token); err != nil {
 		return AuthData{}, ModelResponse{}, false, refreshFailure(err)
 	}
 	if !token.valid() {

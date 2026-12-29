@@ -67,6 +67,9 @@ func (req executorRequest) sourceFormat() string {
 }
 
 func (s *Service) prepareChat(req executorRequest, call func(string, []byte) ([]byte, error)) (preparedChat, error) {
+	if _, err := accountProxySetting(chatProxyURL(req.AuthMetadata, req.StorageJSON)); err != nil {
+		return preparedChat{}, err
+	}
 	headers, err := (AuthData{ID: req.AuthID, Provider: req.AuthProvider, StorageJSON: req.StorageJSON}).RequestHeaders()
 	if err != nil {
 		return preparedChat{}, err

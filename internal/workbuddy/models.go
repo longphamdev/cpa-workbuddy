@@ -114,7 +114,7 @@ func (s *Service) discoverModelsWithMode(ctx context.Context, req authModelReque
 		return result, err
 	}
 	var config json.RawMessage
-	err = request(ctx, chosen, req.HostCallbackID, call, "GET", "/v3/config", headers, nil, &config)
+	err = s.requestWithProxy(ctx, chosen, req.HostCallbackID, call, auth.ProxyURL, "GET", "/v3/config", headers, nil, &config)
 	if err != nil && allowRenew && !renewAttempted && canAttemptRenew(stored) {
 		if upstream, ok := errors.AsType[*upstreamError](err); ok && upstream.status == 401 {
 			if resp, handled, renewErr := s.tryRenewDiscovery(ctx, req, call, auth, chosen, stored, metadata, true); handled {
@@ -183,7 +183,7 @@ func discoveryReasonFromRenewError(err error) (string, bool) {
 	switch detail.Code {
 	case "invalid_grant", "refresh_rejected", "refresh_expired":
 		return "auth_rejected", true
-	case "refresh_timeout", "refresh_rate_limited", "host_http_failed", "host_unavailable":
+	case "refresh_timeout", "refresh_rate_limited", "host_http_failed", "host_unavailable", "invalid_proxy":
 		return "temporary_failure", true
 	case "refresh_failed":
 		if detail.HTTPStatus >= 500 || detail.HTTPStatus == 429 || detail.HTTPStatus == 504 {
@@ -333,7 +333,7 @@ func discoveryReason(err error) string {
 		switch detail.Code {
 		case "missing_cli_config", "invalid_model_config":
 			return detail.Code
-		case "host_http_failed", "host_unavailable", "invalid_upstream":
+		case "host_http_failed", "host_unavailable", "invalid_upstream", "invalid_proxy":
 			return "temporary_failure"
 		}
 	}

@@ -25,7 +25,7 @@ Sign in to WorkBuddy through the CPA management page to use your account’s mod
 ## Feature overview
 
 - **China and International login**: The management page offers two browser login options, “WorkBuddy China” and “WorkBuddy International”.
-- **Multiple accounts and enterprise identities**: China, International, personal and enterprise identities are stored separately. Logging in again with the same identity updates the original record and preserves host management settings.
+- **Multiple accounts and enterprise identities**: China, International, personal and enterprise identities are stored separately. Logging in again with the same identity updates the original record and preserves host management settings, including `proxy_url`.
 - **Dynamic model discovery and configurable prefixes**: Fetch available models per account. China defaults to `wb/` and International to `wb-ai/`. Disable either prefix in configuration or the Control Panel. When a site’s prefix is off, CPA registers only the raw model IDs; use those raw IDs in requests.
 - **Four client protocols**: OpenAI Chat Completions, OpenAI Responses, Claude Messages and Gemini support streaming and non-streaming responses.
 - **Tools, images and reasoning**: Complete tool-call cycles, image input and reasoning / effort are supported, subject to the selected model and account permissions.
@@ -34,7 +34,7 @@ Sign in to WorkBuddy through the CPA management page to use your account’s mod
 - **Quota protection**: Set a minimum remaining credit balance. Accounts below the threshold automatically skip requests for models that consume credits. Other accounts with sufficient quota take over. Free models are unaffected.
 - **Daily check-in and Auto schedule**: Daily check-in earns China accounts +100 credits and International accounts Free 25 / Pro 50 / Pro+ 100 / Ultra 200 credits, credited immediately for International. Automatic runs are randomly staggered by account within ±3 hours of the daily reference time.
 - **Dedicated Control Panel**: The embedded Control Panel at `/v0/resource/plugins/cpa-workbuddy/panel` shows credential status and remaining credit details and offers manual/batch check-in and model prefix switches.
-- **Account import and export**: Select accounts in the Control Panel to export as JSON. Import shows a masked preview before writing. Later records overwrite earlier ones for the same site, UID and enterprise scope.
+- **Account import and export**: Select accounts in the Control Panel to export as JSON. Import shows a masked preview before writing. Later records overwrite earlier ones for the same site, UID and enterprise scope while preserving host-managed settings such as `proxy_url`.
 - **Usage statistics**: Track token consumption for each streaming and non-streaming conversation, estimate credits using the model multiplier at the time of each request and summarize recent requests in the panel.
 
 ## Installation and configuration
@@ -95,7 +95,9 @@ plugins:
 - **Local persistence**: Settings saved in the panel go to `data/cpa-workbuddy/config.json` and take precedence over CPA-provided YAML after restart. Usage statistics go to `data/cpa-workbuddy/usage.json`, retaining up to 500 request records from the last 7 days. A damaged usage file is kept as `usage.json.damaged-<time>` and a new one is started. The last automatic run and the day of each account’s last check-in go to `data/cpa-workbuddy/scheduler.json`. Paths are relative to CPA’s working directory. Override them with `CPA_WORKBUDDY_CONFIG_PATH`, `CPA_WORKBUDDY_USAGE_PATH` and `CPA_WORKBUDDY_SCHEDULER_PATH`. Delete the settings or usage file to restore host configuration or clear usage.
 
 Restart CPA and confirm that `cpa-workbuddy` is loaded and enabled in the management page’s plugin list.
-The plugin reuses CPA’s network proxy, credential directory and management authentication. Configure the management key and client API key separately in CPA.
+The plugin reuses CPA’s credential directory and management authentication. Configure the management key and client API key separately in CPA.
+
+**Per-account proxy (`proxy_url`)**: Chat requests use CPA’s network stack, including the account’s `proxy_url`. For non-chat account operations—token refresh, model discovery, quota, check-in status and check-in—an account whose auth file sets `proxy_url` is sent by the plugin itself with a transport built from CPA’s public `sdk/proxyutil`. It supports `http`, `https`, `socks5`, `socks5h`, proxy credentials and CPA’s explicit `direct`/`none` setting. An invalid, unsupported or unreachable proxy returns an error and never falls back to a direct connection; proxy credentials are not included in the error. Accounts without `proxy_url` keep using CPA’s host HTTP callback. New-account login requests have no account yet and always use the CPA host callback. An account’s `proxy_url` is preserved across token refresh, credential saves, logging in again with the same identity and importing over the existing account.
 
 ## Login and usage
 
@@ -135,7 +137,7 @@ The file can contain an array of accounts or a wrapper used by the reference imp
 | `refreshExpiresAt` | No | Epoch milliseconds |
 | `auth_raw` | No | Raw identity block compatible with the reference implementation. Import uses it only to restore auxiliary fields such as enterprise identity |
 
-Records with the same site, UID and enterprise scope represent the same account. Later records in a batch overwrite earlier ones. Existing accounts also have their tokens replaced but retain CPA host management metadata. Records with an empty token, an invalid field or an unknown domain, and out-of-range indices, count as “skipped” and are not written to the credential store. A file that is not valid JSON fails as a whole with HTTP 400 and imports nothing. A file can contain accounts from both sites; each is imported to its own site. Import errors identify only a file location or field-related cause, never tokens.
+Records with the same site, UID and enterprise scope represent the same account. Later records in a batch overwrite earlier ones. Existing accounts also have their tokens replaced but retain CPA host management metadata, including `proxy_url`. Records with an empty token, an invalid field or an unknown domain, and out-of-range indices, count as “skipped” and are not written to the credential store. A file that is not valid JSON fails as a whole with HTTP 400 and imports nothing. A file can contain accounts from both sites; each is imported to its own site. Import errors identify only a file location or field-related cause, never tokens.
 
 Example:
 

@@ -181,6 +181,9 @@ func newFakeHostHarness(t *testing.T, auths []workbuddy.AuthData) *fakeHostHarne
 		if err := json.Unmarshal(auth.StorageJSON, &rawMap); err != nil {
 			t.Fatal(err)
 		}
+		if auth.ProxyURL != "" {
+			rawMap["proxy_url"] = auth.ProxyURL
+		}
 		h.files = append(h.files, map[string]any{
 			"id":         auth.ID,
 			"auth_index": idx,

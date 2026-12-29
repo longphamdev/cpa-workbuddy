@@ -7,6 +7,7 @@ import (
 	"crypto/rand"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"net/url"
 	"strconv"
 	"strings"
@@ -572,14 +573,23 @@ func (s *Service) carryGuardState(auth AuthData, call func(string, []byte) ([]by
 			continue
 		}
 		existing, err := hostAuthGet(call, entry.AuthIndex)
-		if err != nil || !validModelSnapshot(existing.Stored.ModelSnapshot, auth.ID, existing.Site.id) {
+		if err != nil {
 			return auth
 		}
 		stored, metadata, handled, err := credentialFromJSON(auth.StorageJSON)
 		if err != nil || !handled {
 			return auth
 		}
-		stored.ModelSnapshot = existing.Stored.ModelSnapshot
+		// Re-login replaces the credential tokens but keeps the host-managed
+		// proxy setting belonging to the same account.
+		if value, present := existing.Auth.Metadata["proxy_url"]; present {
+			metadata["proxy_url"] = value
+		} else if strings.TrimSpace(existing.Auth.ProxyURL) != "" {
+			metadata["proxy_url"] = existing.Auth.ProxyURL
+		}
+		if validModelSnapshot(existing.Stored.ModelSnapshot, auth.ID, existing.Site.id) {
+			stored.ModelSnapshot = existing.Stored.ModelSnapshot
+		}
 		if restored, err := authFromCredential(stored, metadata); err == nil {
 			return restored
 		}
@@ -595,12 +605,21 @@ type hostRequest struct {
 	Body           []byte              `json:"body,omitempty"`
 	HostCallbackID string              `json:"host_callback_id,omitempty"`
 	OperationID    string              `json:"operation_id,omitempty"`
+
+	proxyURL string
+	service  *Service
 }
 
 // callHostHTTP performs a non-streaming host HTTP request. When the host
 // supports cancellable HTTP operations, cancellation of ctx cancels the
 // in-flight upstream request; older hosts keep working without it.
 func callHostHTTP(ctx context.Context, callbackID string, call func(string, []byte) ([]byte, error), req hostRequest) ([]byte, error) {
+	if strings.TrimSpace(req.proxyURL) != "" {
+		if req.service == nil {
+			return nil, failure("host_unavailable", "WorkBuddy account proxy transport is unavailable", 503)
+		}
+		return callProxyHTTP(ctx, req.proxyURL, req)
+	}
 	if call == nil {
 		return nil, failure("host_unavailable", "host HTTP callback is unavailable", 503)
 	}
@@ -683,10 +702,18 @@ func publicUpstreamError(err error) error {
 }
 
 func request(ctx context.Context, chosen site, callbackID string, call func(string, []byte) ([]byte, error), method, path string, headers map[string][]string, body []byte, target any) error {
+	return requestWithProxy(ctx, chosen, callbackID, call, nil, "", method, path, headers, body, target)
+}
+
+func (s *Service) requestWithProxy(ctx context.Context, chosen site, callbackID string, call func(string, []byte) ([]byte, error), proxyURL, method, path string, headers map[string][]string, body []byte, target any) error {
+	return requestWithProxy(ctx, chosen, callbackID, call, s, proxyURL, method, path, headers, body, target)
+}
+
+func requestWithProxy(ctx context.Context, chosen site, callbackID string, call func(string, []byte) ([]byte, error), service *Service, proxyURL, method, path string, headers map[string][]string, body []byte, target any) error {
 	if ctx.Err() != nil {
 		return failure("login_cancelled", "browser login was cancelled or expired", 408)
 	}
-	if call == nil {
+	if call == nil && strings.TrimSpace(proxyURL) == "" {
 		return failure("host_unavailable", "host HTTP callback is unavailable", 503)
 	}
 	if headers == nil {
@@ -697,8 +724,11 @@ func request(ctx context.Context, chosen site, callbackID string, call func(stri
 	if len(headers["User-Agent"]) == 0 {
 		headers["User-Agent"] = []string{"WorkBuddy/" + appVersion}
 	}
-	reply, err := callHostHTTP(ctx, callbackID, call, hostRequest{Method: method, URL: chosen.endpoint + path, Headers: headers, Body: body, HostCallbackID: callbackID})
+	reply, err := callHostHTTP(ctx, callbackID, call, hostRequest{Method: method, URL: chosen.endpoint + path, Headers: headers, Body: body, HostCallbackID: callbackID, proxyURL: proxyURL, service: service})
 	if err != nil {
+		if detail, ok := errors.AsType[*Error](err); ok {
+			return detail
+		}
 		return failure("host_http_failed", "host HTTP request failed", 502)
 	}
 	var envelope struct {
