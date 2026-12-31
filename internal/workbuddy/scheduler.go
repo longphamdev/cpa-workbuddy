@@ -151,6 +151,11 @@ const (
 )
 
 func (s *Service) runScheduledWindow(window dailyWindow, cfg PluginConfig, handled map[string]string, nextAllowed *time.Time) (finished bool) {
+	if !time.Now().Before(window.end) {
+		// The window closed before the scheduler got a chance to plan it.
+		// Do not overwrite the last run summary with a misleading "no accounts".
+		return true
+	}
 	var slots []scheduledAccount
 	var results []DailyActionResult
 	var listErr error
